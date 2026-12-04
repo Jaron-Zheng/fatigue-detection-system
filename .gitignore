@@ -1,0 +1,28 @@
+# 依赖（运行时零依赖，node_modules 仅开发工具链可选安装）
+node_modules/
+
+# 打包与部署临时目录
+_pack/
+_gh-pages-deploy/
+*.exe
+*.zip
+*.zip.sha256
+
+# 本地文档、演示文稿与私密工作文件（不入库）
+*.pptx
+*.ppt
+*.docx
+*.doc
+*.pdf
+
+# 编辑器、系统与临时文件
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+shots/
+screenshot-*.png
+shot-*.png
