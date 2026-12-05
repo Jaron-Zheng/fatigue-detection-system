@@ -12,7 +12,7 @@
 'use strict';
 
 /* PRECACHE:BEGIN — 由 tools/gen-sw-precache.mjs 生成，勿手改 */
-const CACHE_FINGERPRINT = 'cf4120676cfe';
+const CACHE_FINGERPRINT = '6a467dbade33';
 const PRECACHE_URLS = [
   './',
   './css/base.css',

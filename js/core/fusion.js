@@ -14,7 +14,7 @@ import { membership, membershipTwoSided, clamp, Ema } from '../util/math.js';
 
 /** 指标中文名与单位，供 UI 展示贡献度明细 */
 export const INDICATOR_META = {
-  perclos: { label: '闭眼时间占比', unit: '%', desc: 'PERCLOS（P80）：窗口内眼睛闭合的时间比例' },
+  perclos: { label: '闭眼时间占比', unit: '%', desc: 'PERCLOS：窗口内眼睛闭合的时间比例' },
   closureDur: { label: '最长闭眼', unit: '秒', desc: '窗口内单次最长闭眼时长' },
   blinkRate: { label: '眨眼频率', unit: '次/分', desc: '偏离正常区间的程度' },
   blinkDur: { label: '眨眼时长', unit: '毫秒', desc: '平均单次眨眼持续时间' },
@@ -34,7 +34,7 @@ export function advanceTrend(trendEma, raw, prevRaw) {
   const alpha = CONFIG.fusion.trendAlpha ?? 0.08;
   const next = trendEma + alpha * ((raw - prevRaw) - trendEma);
   const multiplier = CONFIG.fusion.trendMultiplier ?? 1.5;
-  const max = CONFIG.fusion.trendMaxBoost ?? 5;
+  const max = CONFIG.fusion.trendMaxBoost ?? 8;
   const min = CONFIG.fusion.trendMinBoost ?? -2;
   return { trendEma: next, boost: clamp(next * multiplier, min, max) };
 }
