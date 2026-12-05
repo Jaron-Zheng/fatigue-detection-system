@@ -3,7 +3,7 @@
  *
  * 特征（EAR/MAR/角度）是瞬时量，不能直接判定疲劳；
  * 真正与嗜睡程度相关的是它们在时间维度上的统计量：
- *   PERCLOS(P80)       单位时间内眼睛闭合程度超过 80% 的时间占比
+ *   PERCLOS            单位时间内眼睛处于闭合状态的时间占比（基于双通道闭合度判据，非 P80 瞳孔遮挡口径）
  *   最长持续闭眼时长   微睡眠（microsleep）的直接证据
  *   眨眼频率 / 时长    疲劳早期频率升高，深度疲劳时变慢变长
  *   哈欠频率          需与"说话"区分：靠持续时长 + 张口幅度联合判定
@@ -20,7 +20,7 @@ const EyeState = { OPEN: 'open', CLOSED: 'closed' };
 export class IndicatorEngine {
   constructor() {
     const w = CONFIG.window;
-    // PERCLOS 主统计窗口：按真实时间加权（P80 判据）
+    // PERCLOS 主统计窗口：按真实时间加权（双通道综合闭合度判据）
     this.perclosWin = new TimeWeightedWindow(w.perclosSec * 1000, w.maxSampleGapMs);
     // 闭合度序列（0=完全睁开, 1=完全闭合），仅用于波形显示
     this.closureWin = new TimeWindow(w.perclosSec * 1000, 40);
@@ -185,24 +185,24 @@ export class IndicatorEngine {
     // 有效观测时钟
     this.observeAccumMs += dt;
 
-    // 眼睛闭合度（几何 + 语义双通道融合）
+    // 眼睛闭合度（几何 + 语义双通道融合）与语义否决
+    // 语义否决：当语义通道明确表示"睁着"（s < 0.40）时，不采纳几何通道的闭眼结论
+    // （仰头时 EAR 投影压缩导致几何通道饱和为 1，语义通道可在入态、出态与 PERCLOS 统计中一并纠偏）
     const closure = this._closureDegree(feat, calib);
+    const CLOSE_ON = CONFIG.event.eyeCloseOn;
+    const CLOSE_OFF = CONFIG.event.eyeCloseOff;
+    const semOpenVeto =
+      Number.isFinite(feat.blinkScore) &&
+      this._semClosure(feat, calib) < CONFIG.quality.semanticOpenVeto;
+    const isClosedSample = closure >= CLOSE_ON && !semOpenVeto;
+
     this.closureWin.push(ts, closure);
-    this.perclosWin.push(ts, closure >= CONFIG.event.eyeCloseOn);
+    this.perclosWin.push(ts, isClosedSample);
     this.earWin.push(ts, Number.isFinite(feat.ear) ? feat.ear : 0);
     this.marWin.push(ts, Number.isFinite(feat.mar) ? feat.mar : 0);
 
     // 眼睛状态机（带滞回 + 语义否决）
-    const CLOSE_ON = CONFIG.event.eyeCloseOn;
-    const CLOSE_OFF = CONFIG.event.eyeCloseOff;
-
-    // 语义否决：当语义通道明确表示"睁着"时，提前结束闭眼片段
-    // （仰头时 EAR 投影压缩导致几何通道饱和为 1，语义通道可纠偏）
-    const semOpenVeto =
-      Number.isFinite(feat.blinkScore) &&
-      this._semClosure(feat, calib) < CONFIG.quality.semanticOpenVeto;
-
-    if (this.eyeState === EyeState.OPEN && closure >= CLOSE_ON) {
+    if (this.eyeState === EyeState.OPEN && isClosedSample) {
       this.eyeState = EyeState.CLOSED;
       this.eyeStateSince = ts;
     } else if (this.eyeState === EyeState.CLOSED && (closure <= CLOSE_OFF || semOpenVeto)) {
@@ -243,7 +243,8 @@ export class IndicatorEngine {
    *
    * 原来的 max(geo, sem) 偏置项已去掉：实测发现它在仰头/点头时
    * 产生严重姿态假阳性（EAR 投影压缩 → geo 饱和为 1 → 语义通道形同虚设）。
-   * 改用 0.6geo + 0.4sem 后，触发闭眼需要 sem ≥ 0.50，真闭眼与姿态假阳性的
+   * 改用 0.6geo + 0.4sem 后，即使 geo 饱和为 1，达到 0.75 仍需 sem ≥ 0.375；
+   * 再叠加 semanticOpenVeto（0.40），实际触发闭眼需 sem ≥ 0.40，真闭眼与姿态假阳性的
    * 语义值分离得很干净（真闭眼 0.61~0.75，假阳性 0.24~0.43）。
    */
   _closureDegree(feat, calib) {

@@ -274,6 +274,26 @@ for (let t = 2000; t < 13000; t += 33) {
 assert(enteredClosed, '测试期间曾进入闭眼状态');
 assert(longClosureEvents === 0, `语义否决阻止 microsleep/critical_closure (got ${longClosureEvents})`);
 
+// 语义否决边界：geo=1.0 且 sem≈0.38（<0.40，使 c≈0.752≥0.75），入态与 PERCLOS 均须被否决
+const indVetoEdge = new IndicatorEngine();
+let vetoEnteredClosed = false;
+let vetoLastPerclos = 0;
+for (let t = 1000; t < 3000; t += 40) {
+  // blinkScore=0.3806 → sem = (0.3806 - 0.05) / (0.92 - 0.05) = 0.380 < 0.40；geo=1.0 → c = 0.752 ≥ 0.75
+  const edgeInd = indVetoEdge.update(
+    {
+      ok: true, ts: t, ear: 0.10, mar: 0.06, pitch: 18, yaw: 0, roll: 0, pitchVel: 0,
+      blinkScore: 0.3806, jawOpen: 0.02, scale: 0.22,
+    },
+    calibTest,
+    { face: { valid: true, reasons: [], label: '良好' }, lighting: { valid: true, label: '良好' } },
+  );
+  if (edgeInd.eyeState === 'closed') vetoEnteredClosed = true;
+  vetoLastPerclos = edgeInd.perclos;
+}
+assert(!vetoEnteredClosed, '语义否决边界：geo=1 且 sem=0.38 (<0.40) 时即使 c≥0.75 也不进入闭眼态');
+assert(vetoLastPerclos === 0, `语义否决边界：被否决帧不计入 PERCLOS (got ${vetoLastPerclos})`);
+
 // ── 6. 空房间（无人脸）场景 ──
 console.log('\n[6] 无人脸场景报告');
 const rec6 = new SessionRecorder();
