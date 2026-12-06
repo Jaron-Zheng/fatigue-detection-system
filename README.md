@@ -99,8 +99,10 @@ web/sw.js                    Service Worker（可选 PWA 离线缓存）
 
 packager/                    Windows 安装包构建配置（SEA 启动器与 Inno Setup 脚本）
 tools/                       启动、资源拉取、构建打包、部署与校验脚本
-docs/                        启动故障排查与安装许可协议
+docs/                        参数配置与评测记录、启动故障排查与安装许可协议
 ```
+
+> 完整的算法参数表、五轮调优历程及自动化/公开数据集评测汇总见 [docs/参数配置与评测记录.md](docs/参数配置与评测记录.md)。
 
 ---
 
