@@ -19,8 +19,10 @@ export class AlarmVisuals {
     setAttr(this.veil, 'data-level', level);
     this.veil.classList.add('on');
     clearTimeout(this.veilTimer);
-    const ms = level === 'severe' ? 3400 : level === 'moderate' ? 2200 : 1400;
-    this.veilTimer = setTimeout(() => this.hideVeil(), ms);
+    let dur = 1400;
+    if (level === 'severe') dur = 3400;
+    else if (level === 'moderate') dur = 2200;
+    this.veilTimer = setTimeout(() => this.hideVeil(), dur);
   }
 
   hideVeil() {
@@ -28,24 +30,22 @@ export class AlarmVisuals {
   }
 
   notify(level, fusion = null, evt = null) {
-    const pair = alarmCopy[level] || alarmCopy.mild;
-    let title = pair[0];
-    let desc = pair[1];
-    if (evt && evt.escalating) title += '，疲劳在加重';
-    if (evt && evt.count > 1) desc = `第 ${evt.count} 次提醒 · ${desc}`;
+    let [head, msg] = alarmCopy[level] || alarmCopy.mild;
+    if (evt && evt.escalating) head += '，疲劳在加重';
+    if (evt && evt.count > 1) msg = `第 ${evt.count} 次提醒 · ${msg}`;
 
     if (fusion && Array.isArray(fusion.topFactors) && fusion.topFactors.length) {
-      const top = [];
-      const arr = fusion.topFactors.slice(0, 3);
-      for (let i = 0; i < arr.length; i++) {
-        top.push(`${arr[i].label} ${arr[i].points.toFixed(1)} 分`);
+      const items = [];
+      for (const f of fusion.topFactors.slice(0, 3)) {
+        items.push(`${f.label} ${f.points.toFixed(1)} 分`);
       }
-      desc += `。主要贡献：${top.join('、')}`;
+      msg += `。主要贡献：${items.join('、')}`;
     }
-    toastAlarm(level, title, desc);
+    toastAlarm(level, head, msg);
   }
 
   notifyRecovery(evt) {
-    toastOk('已恢复清醒', `本次疲劳段持续约 ${(evt.durationMs / 1000).toFixed(1)} 秒，检测继续进行`, 4200);
+    const sec = (evt.durationMs / 1000).toFixed(1);
+    toastOk('已恢复清醒', `本次疲劳段持续约 ${sec} 秒，检测继续进行`, 4200);
   }
 }

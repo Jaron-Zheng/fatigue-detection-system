@@ -1,8 +1,9 @@
 :root {
   color-scheme: light;
 
-  --font-sans: 'SF Pro Display', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'PingFang SC',
-    'Segoe UI', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  --font-sans:
+    'SF Pro Display', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Microsoft YaHei',
+    'Helvetica Neue', Arial, sans-serif;
   --font-display: var(--font-sans);
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
 
@@ -269,7 +270,9 @@
   }
 }
 
-:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='light'] {
+  color-scheme: light;
+}
 
 :root[data-theme='dark'] {
   color-scheme: dark;

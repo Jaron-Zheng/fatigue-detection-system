@@ -1,9 +1,10 @@
+// 可选 PWA 离线缓存：仅在访问 ?pwa=1 后注册，vendor 走缓存优先，源码走网络优先
 'use strict';
 
-// 别删，sw 脚本按下面标记定位
+// 下面两行标记给 gen-sw-precache.mjs 定位用，别删
 
 /* PRECACHE:BEGIN — 由 tools/gen-sw-precache.mjs 生成，勿手改 */
-const CACHE_FINGERPRINT = 'b4197b0bb19a';
+const CACHE_FINGERPRINT = '8fec6236d53c';
 const PRECACHE_URLS = [
   './',
   './css/base.css',
@@ -73,7 +74,7 @@ const safePut = async (box, req, res) => {
   try {
     await box.put(req, res);
   } catch {
-    // 写不进去就算了，不影响正常返回
+    // 缓存写失败不影响把响应还给页面
   }
 };
 
@@ -91,6 +92,7 @@ self.addEventListener('activate', (ev) => {
     (async () => {
       await dropOldCaches();
       await self.clients.claim();
+      // 新版 SW 激活后广播给所有已开标签页，方便前端弹“离线模式已就绪”提示
       const wins = await self.clients.matchAll({ includeUncontrolled: true, type: 'window' });
       const msg = {
         type: 'SW_READY',
@@ -110,14 +112,14 @@ self.addEventListener('message', (ev) => {
 
   ev.waitUntil(
     (async () => {
-      const st = await getCacheStats();
+      const stats = await getCacheStats();
       if (ev.source && typeof ev.source.postMessage === 'function') {
         ev.source.postMessage({
           type: 'SW_STATUS',
           version: cacheName,
           precached: PRECACHE_URLS.length,
-          cachedCount: st.cachedCount,
-          vendorReady: st.vendorReady,
+          cachedCount: stats.cachedCount,
+          vendorReady: stats.vendorReady,
         });
       }
     })()
@@ -131,12 +133,9 @@ self.addEventListener('fetch', (ev) => {
   const u = new URL(req.url);
   if (u.origin !== location.origin) return;
 
-  // vendor 下除 inventory.json 外都是固定版本，直接缓存优先
-  if (isVendorFile(u.pathname)) {
-    ev.respondWith(cacheFirst(ev, req));
-  } else {
-    ev.respondWith(networkFirst(ev, req));
-  }
+  // vendor 里除 inventory.json 外版本固定，优先读缓存
+  const handler = isVendorFile(u.pathname) ? cacheFirst(ev, req) : networkFirst(ev, req);
+  ev.respondWith(handler);
 });
 
 async function doPrecache() {
@@ -145,6 +144,7 @@ async function doPrecache() {
 
   await Promise.all(
     PRECACHE_URLS.map(async (u) => {
+      // cache: 'reload' 绕开浏览器 HTTP 缓存，保证预缓存写进去的是最新静态文件
       try {
         const res = await fetch(new Request(u, { cache: 'reload', credentials: 'same-origin' }));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -186,12 +186,14 @@ async function networkFirst(ev, req) {
     }
     return res;
   } catch {
+    // 导航请求带 ?demo=1 / ?pwa=1 等查询串时忽略 search 再匹配根页面
     const nav = req.mode === 'navigate';
     const hit = await box.match(req, { ignoreSearch: nav });
     if (hit) return hit;
 
     if (nav) {
-      const rootRes = (await box.match('./', { ignoreSearch: true })) || (await box.match('./index.html', { ignoreSearch: true }));
+      const rootRes =
+        (await box.match('./', { ignoreSearch: true })) || (await box.match('./index.html', { ignoreSearch: true }));
       if (rootRes) return rootRes;
     }
     return new Response('离线且无缓存', { status: 503, statusText: 'Offline' });
@@ -199,26 +201,26 @@ async function networkFirst(ev, req) {
 }
 
 async function getCacheStats() {
-  let ok = false;
-  let cnt = 0;
+  let vendorReady = false;
+  let total = 0;
 
   try {
     const box = await caches.open(cacheName);
-    const keys = await box.keys();
-    cnt = keys.length;
+    const reqs = await box.keys();
+    total = reqs.length;
 
-    let hasTask = false;
-    let hasWasm = false;
-    for (const req of keys) {
-      const p = new URL(req.url).pathname;
-      if (!hasTask && /\/vendor\/models\/.+\.task$/.test(p)) hasTask = true;
-      if (!hasWasm && /\/vendor\/tasks-vision\/wasm\/.+\.wasm$/.test(p)) hasWasm = true;
-      if (hasTask && hasWasm) break;
+    let gotModel = false;
+    let gotWasm = false;
+    for (let i = 0; i < reqs.length; i++) {
+      const p = new URL(reqs[i].url).pathname;
+      if (!gotModel && /\/vendor\/models\/.+\.task$/.test(p)) gotModel = true;
+      if (!gotWasm && /\/vendor\/tasks-vision\/wasm\/.+\.wasm$/.test(p)) gotWasm = true;
+      if (gotModel && gotWasm) break;
     }
-    ok = hasTask && hasWasm;
+    vendorReady = gotModel && gotWasm;
   } catch {
-    // 读不到缓存按未就绪算
+    // 读缓存抛错就当还没准备好
   }
 
-  return { cachedCount: cnt, vendorReady: ok };
+  return { cachedCount: total, vendorReady };
 }

@@ -5,9 +5,9 @@ let exporting = false;
 
 export function exportSessionJson(recorder, ctx) {
   if (!checkSamples(recorder)) return;
-  const data = recorder.toJSON(ctx.lastInd, ctx.lastFusion, ctx.meta);
-  downloadFile(timestampName('疲劳检测报告', 'json'), JSON.stringify(data, null, 2), 'application/json');
-  toastOk('已导出 JSON', `${data.samples.length} 个采样点 · ${data.events.length} 条事件`);
+  const payload = recorder.toJSON(ctx.lastInd, ctx.lastFusion, ctx.meta);
+  downloadFile(timestampName('疲劳检测报告', 'json'), JSON.stringify(payload, null, 2), 'application/json');
+  toastOk('已导出 JSON', `${payload.samples.length} 个采样点 · ${payload.events.length} 条事件`);
 }
 
 export function exportSessionCsv(recorder) {
@@ -16,6 +16,10 @@ export function exportSessionCsv(recorder) {
   toastOk('已导出 CSV', '可直接用 Excel 打开绘图');
 }
 
+/**
+ * 打包单文件浅色 HTML 报告（内联样式与图表 PNG）
+ * 内置防重入锁，连点不会同时导出多份
+ */
 export async function exportReportHtml(recorder) {
   if (!checkSamples(recorder) || exporting) return;
   exporting = true;
@@ -27,79 +31,86 @@ export async function exportReportHtml(recorder) {
 }
 
 async function doExportHtml(recorder) {
-  // 深色模式下 canvas 里的字和网格都是浅色的，先切浅色截完图再还原
-  const htmlEl = document.documentElement;
-  const prevTheme = htmlEl.getAttribute('data-theme');
-  const flipped = prevTheme !== 'light';
+  const root = document.getElementById('viewReport');
+  if (!root) {
+    toastWarn('导出失败', '未找到报告视图容器');
+    return;
+  }
 
-  if (flipped) {
-    htmlEl.setAttribute('data-theme', 'light');
+  // 深色主题下 canvas 导出来字和网格偏浅，截 PNG 前先临时切浅色再复原
+  const docEl = document.documentElement;
+  const oldTheme = docEl.getAttribute('data-theme');
+  const needFlip = oldTheme !== 'light';
+
+  if (needFlip) {
+    docEl.setAttribute('data-theme', 'light');
     await nextPaint();
   }
 
-  const root = document.getElementById('viewReport');
-  const srcCvs = [...root.querySelectorAll('canvas')];
-  let snaps;
+  const origCanvases = [...root.querySelectorAll('canvas')];
+  const pngs = [];
   try {
-    snaps = srcCvs.map((c) => c.toDataURL('image/png'));
+    for (const canvas of origCanvases) pngs.push(canvas.toDataURL('image/png'));
   } finally {
-    if (flipped) {
-      if (prevTheme === null) htmlEl.removeAttribute('data-theme');
-      else htmlEl.setAttribute('data-theme', prevTheme);
+    if (needFlip) {
+      if (oldTheme === null) docEl.removeAttribute('data-theme');
+      else docEl.setAttribute('data-theme', oldTheme);
     }
   }
 
-  const dup = root.cloneNode(true);
-  const dstCvs = [...dup.querySelectorAll('canvas')];
-  for (let i = 0; i < srcCvs.length; i++) {
-    if (!dstCvs[i]) continue;
+  // 用静态 PNG 替换 live canvas，双击离线打开 HTML 无需跑脚本也能看图
+  const clone = root.cloneNode(true);
+  const cloneCanvases = [...clone.querySelectorAll('canvas')];
+  for (let i = 0; i < origCanvases.length; i++) {
+    if (!cloneCanvases[i]) continue;
     const img = document.createElement('img');
-    img.src = snaps[i];
-    img.style.cssText = `width:100%;height:${srcCvs[i].offsetHeight}px;display:block;`;
-    dstCvs[i].replaceWith(img);
+    img.src = pngs[i];
+    img.style.cssText = `width:100%;height:${origCanvases[i].offsetHeight}px;display:block;`;
+    cloneCanvases[i].replaceWith(img);
   }
 
-  dup.querySelectorAll('.no-print').forEach((n) => n.remove());
+  for (const el of clone.querySelectorAll('.no-print')) el.remove();
 
-  const outSels = ['#sensTable', '#sensConclusion', '#replayResult', '#evalResult'];
-  for (const card of [...dup.querySelectorAll('.card.pro-only')]) {
-    const hasOut = outSels.some((s) => {
-      const box = card.querySelector(s);
+  // 把没跑过的专业分析空卡片折叠成一行提示，避免导出文件拖着大片空白
+  const resultSels = ['#sensTable', '#sensConclusion', '#replayResult', '#evalResult'];
+  for (const card of [...clone.querySelectorAll('.card.pro-only')]) {
+    const filled = resultSels.some((sel) => {
+      const box = card.querySelector(sel);
       return Boolean(box && ((box.textContent || '').trim().length > 0 || box.children.length > 0));
     });
-    if (hasOut || card.querySelectorAll('.tbl tr, #rpParams tr').length > 0) continue;
+    if (filled || card.querySelectorAll('.tbl tr, #rpParams tr').length > 0) continue;
 
-    const heading = (card.querySelector('h3, .card-title')?.textContent || '专业分析').trim();
-    const p = document.createElement('p');
-    p.className = 't-tertiary';
-    p.style.cssText = 'margin:0;padding:14px 20px;font-size:13px;';
-    p.textContent = `「${heading}」本次会话未运行，无导出数据（在线页面上运行后重新导出即可包含结果）`;
-    card.replaceWith(p);
+    const cardTitle = (card.querySelector('h3, .card-title')?.textContent || '专业分析').trim();
+    const note = document.createElement('p');
+    note.className = 't-tertiary';
+    note.style.cssText = 'margin:0;padding:14px 20px;font-size:13px;';
+    note.textContent = `“${cardTitle}”本次会话未运行，无导出数据（在线页面上运行后重新导出即可包含结果）`;
+    card.replaceWith(note);
   }
 
-  const sub = dup.querySelector('#rpSubtitle');
-  const cnt = recorder && recorder.samples ? recorder.samples.length : 0;
-  if (sub && cnt > 0 && !sub.textContent.includes('个采样点')) {
-    sub.textContent = sub.textContent.replace(/(持续\s[^·]+?)\s·/, `$1 · ${cnt} 个采样点 ·`);
+  const sub = clone.querySelector('#rpSubtitle');
+  const sampleCount = recorder && recorder.samples ? recorder.samples.length : 0;
+  if (sub && sampleCount > 0 && !sub.textContent.includes('个采样点')) {
+    sub.textContent = sub.textContent.replace(/(持续\s[^·]+?)\s·/, `$1 · ${sampleCount} 个采样点 ·`);
   }
 
-  const allCss = grabCss();
-  const rootVars = extractLightVars(allCss);
+  const cssText = grabCss();
+  const varsCss = extractLightVars(cssText);
 
-  const clsList = document.body.className.split(/\s+/).filter((c) => c && c !== 'has-motion');
-  clsList.push('pro-mode');
-  const bodyCls = [...new Set(clsList)].join(' ');
+  const classes = document.body.className.split(/\s+/).filter((c) => c && c !== 'has-motion');
+  classes.push('pro-mode');
+  const classAttr = [...new Set(classes)].join(' ');
 
-  const title = document.getElementById('rpTitle')?.textContent || '疲劳检测报告';
-  const html = `<!DOCTYPE html>
+  const docTitle = document.getElementById('rpTitle')?.textContent || '疲劳检测报告';
+  const docHtml = `<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escHtml(title)}</title>
+<title>${escHtml(docTitle)}</title>
 <style>
-:root{${rootVars}}
-${allCss}
+:root{${varsCss}}
+${cssText}
 body{background:var(--bg,#ffffff)!important;}
 #viewReport{display:block!important;max-width:1200px;margin:0 auto;padding:28px 24px 48px;}
 .card{border:1px solid var(--border-card,#d5dbe3)!important;border-radius:var(--r-lg,18px);box-shadow:none!important;}
@@ -114,71 +125,122 @@ body{background:#fff!important;}
 }
 </style>
 </head>
-<body data-theme="light"${bodyCls ? ` class="${bodyCls}"` : ''}>
-${dup.outerHTML}
+<body data-theme="light"${classAttr ? ` class="${escHtml(classAttr)}"` : ''}>
+${clone.outerHTML}
 </body>
 </html>`;
 
-  downloadFile(timestampName('疲劳检测报告', 'html'), html, 'text/html;charset=utf-8');
+  downloadFile(timestampName('疲劳检测报告', 'html'), docHtml, 'text/html;charset=utf-8');
   toastOk('报告已下载', '双击文件即可在浏览器中查看，也可打印为 PDF');
 }
 
 function checkSamples(recorder) {
-  if (recorder && recorder.samples && recorder.samples.length > 0) return true;
-  toastWarn('暂无可导出的数据', '先完成一次检测，或用演示模式跑一遍');
-  return false;
+  if (!recorder || !recorder.samples || recorder.samples.length === 0) {
+    toastWarn('暂无可导出的数据', '先完成一次检测，或用演示模式跑一遍');
+    return false;
+  }
+  return true;
 }
 
 const lightVarNames = [
-  '--bg', '--bg-elevated', '--bg-inset', '--bg-sunken', '--text', '--text-secondary',
-  '--text-tertiary', '--text-quaternary', '--accent', '--accent-soft', '--separator',
-  '--border-card', '--separator-soft', '--fill-quaternary', '--fill-tertiary', '--ok', '--ok-soft',
-  '--warn', '--warn-soft', '--caution', '--caution-soft', '--danger', '--danger-soft',
-  '--lv-awake', '--lv-mild', '--lv-moderate', '--lv-severe', '--on-lv',
-  '--chart-score', '--chart-ear', '--chart-mar',
-  '--sp-2', '--sp-3', '--sp-4', '--sp-5', '--sp-6', '--sp-8',
-  '--r-sm', '--r-md', '--r-lg', '--r-xl',
-  '--fs-hero', '--fs-title', '--fs-headline', '--fs-subhead', '--fs-body',
-  '--fs-callout', '--fs-caption', '--fs-micro',
+  '--bg',
+  '--bg-elevated',
+  '--bg-inset',
+  '--bg-sunken',
+  '--text',
+  '--text-secondary',
+  '--text-tertiary',
+  '--text-quaternary',
+  '--accent',
+  '--accent-soft',
+  '--separator',
+  '--border-card',
+  '--separator-soft',
+  '--fill-quaternary',
+  '--fill-tertiary',
+  '--ok',
+  '--ok-soft',
+  '--warn',
+  '--warn-soft',
+  '--caution',
+  '--caution-soft',
+  '--danger',
+  '--danger-soft',
+  '--lv-awake',
+  '--lv-mild',
+  '--lv-moderate',
+  '--lv-severe',
+  '--on-lv',
+  '--chart-score',
+  '--chart-ear',
+  '--chart-mar',
+  '--sp-2',
+  '--sp-3',
+  '--sp-4',
+  '--sp-5',
+  '--sp-6',
+  '--sp-8',
+  '--r-sm',
+  '--r-md',
+  '--r-lg',
+  '--r-xl',
+  '--fs-hero',
+  '--fs-title',
+  '--fs-headline',
+  '--fs-subhead',
+  '--fs-body',
+  '--fs-callout',
+  '--fs-caption',
+  '--fs-micro',
 ];
 
-// 直接从样式表抠 :root 里的浅色变量，不临时改 DOM 主题，免得触发 ReportView 重绘
+// 从样式表读取 :root 浅色变量写入独立 HTML，避免导出文件依赖外部 CSS 环境
 function extractLightVars(cssText) {
-  const m = cssText.match(/(^|[\s}]):root\s*\{([^}]*)\}/);
-  const block = m ? m[2] : '';
-  const out = [];
-  for (const name of lightVarNames) {
-    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const hit = block.match(new RegExp(`${esc}\\s*:\\s*([^;]+);`));
-    if (hit) out.push(`${name}:${hit[1].trim()}`);
+  const match = cssText.match(/(^|[\s}]):root\s*\{([^}]*)\}/);
+  const body = match ? match[2] : '';
+  const pairs = [];
+  for (let i = 0; i < lightVarNames.length; i++) {
+    const name = lightVarNames[i];
+    const safe = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const found = body.match(new RegExp(`${safe}\\s*:\\s*([^;]+);`));
+    if (found) pairs.push(`${name}:${found[1].trim()}`);
   }
-  return out.join(';');
+  return pairs.join(';');
 }
 
 function grabCss() {
-  let out = '';
+  let buf = '';
   for (const sheet of document.styleSheets) {
     try {
-      const rules = Array.from(sheet.cssRules);
-      out += rules.map((r) => r.cssText).join('\n') + '\n';
+      const rules = sheet.cssRules;
+      const lines = [];
+      for (let i = 0; i < rules.length; i++) lines.push(rules[i].cssText);
+      buf += lines.join('\n') + '\n';
     } catch {
-      // 跨域样式表读不到，跳过
+      // 跨域 stylesheet 读 cssRules 会抛 SecurityError，略过
     }
   }
-  return out;
+  return buf;
 }
 
+// 等两帧让浅色主题样式与 canvas 重绘落地；后台标签页 rAF 挂起时靠 300ms 兜底
 function nextPaint() {
-  return new Promise((done) => {
-    const tid = setTimeout(done, 300);
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 300);
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        clearTimeout(tid);
-        done();
+        clearTimeout(timer);
+        resolve();
       });
     });
   });
 }
 
-const escHtml = (s) =>
-  String(s).replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g, (ch) => {
+    if (ch === '&') return '&amp;';
+    if (ch === '<') return '&lt;';
+    if (ch === '>') return '&gt;';
+    return ch === '"' ? '&quot;' : '&#39;';
+  });
+}

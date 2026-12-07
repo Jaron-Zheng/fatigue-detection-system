@@ -1,7 +1,9 @@
-// 模拟驾驶员，无摄像头演示和单测用
+// 虚拟驾驶员信号发生器，没摄像头时演示和回归测试都靠它
 
 function unitClamp(v) {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
+  if (v < 0) return 0;
+  if (v > 1) return 1;
+  return v;
 }
 
 const PHASES = [
@@ -54,7 +56,7 @@ const PHASES = [
 const CYCLE_MS = PHASES[PHASES.length - 1].until;
 const START_OFFSETS = { awake: 0, mild: 25000, moderate: 62000, severe: 102000 };
 
-const EAR_OPEN = 0.30;
+const EAR_OPEN = 0.3;
 const EAR_CLOSED = 0.055;
 const MAR_CLOSED = 0.06;
 const MAR_YAWN = 0.85;
@@ -68,101 +70,105 @@ export class SimulatedDriver {
     this.startOffsetMs = START_OFFSETS[stage] ?? 0;
   }
 
+  // 按总周期取余，定位当前 elapsed 落在哪一段
   currentPhase(elapsed) {
-    const t = elapsed % CYCLE_MS;
-    for (let i = 0; i < PHASES.length; i++) {
-      if (t < PHASES[i].until) return { p: PHASES[i], t };
+    const modT = elapsed % CYCLE_MS;
+    for (const phase of PHASES) {
+      if (modT < phase.until) return { p: phase, t: modT };
     }
-    return { p: PHASES[PHASES.length - 1], t };
+    return { p: PHASES[PHASES.length - 1], t: modT };
   }
 
+  /** 生成指定时刻的合成特征帧，字段对齐 FeatureExtractor.extract */
   frame(ts) {
     if (this.t0 === null) {
       this.t0 = ts - (this.startOffsetMs || 0);
       this.nextBlinkAt = ts + 800;
     }
 
-    const dt = ts - this.t0;
-    const cur = this.currentPhase(dt);
-    const ph = cur.p;
-    this.phaseName = ph.name;
-    this.phaseElapsed = cur.t;
+    const elapsed = ts - this.t0;
+    const hit = this.currentPhase(elapsed);
+    const phase = hit.p;
+    this.phaseName = phase.name;
+    this.phaseElapsed = hit.t;
 
-    const rnd = this._rng;
+    const rand = this._rng;
 
     if (ts >= this.nextBlinkAt) {
-      const isLong = rnd() < ph.longClosureChance;
-      const span = isLong ? ph.longClosureMs : ph.blinkMs;
-      this.blinkDur = span[0] + rnd() * (span[1] - span[0]);
+      const isLong = rand() < phase.longClosureChance;
+      const rangeMs = isLong ? phase.longClosureMs : phase.blinkMs;
+      this.blinkDur = rangeMs[0] + rand() * (rangeMs[1] - rangeMs[0]);
       this.blinkUntil = ts + this.blinkDur;
-      const gap = 60000 / Math.max(0.5, ph.blinkPerMin);
-      this.nextBlinkAt = ts + this.blinkDur + gap * (0.65 + rnd() * 0.7);
+      const baseGap = 60000 / Math.max(0.5, phase.blinkPerMin);
+      this.nextBlinkAt = ts + this.blinkDur + baseGap * (0.65 + rand() * 0.7);
     }
-    const closed = ts < this.blinkUntil;
+    const eyeShut = ts < this.blinkUntil;
 
-    if (ph.yawnPerMin > 0 && ts >= this.nextYawnAt) {
-      const len = 2400 + rnd() * 1600;
+    if (phase.yawnPerMin > 0 && ts >= this.nextYawnAt) {
+      const yawnDur = 2400 + rand() * 1600;
       this.yawnStart = ts;
-      this.yawnDur = len;
-      this.yawnUntil = ts + len;
-      this.nextYawnAt = ts + len + (60000 / ph.yawnPerMin) * (0.7 + rnd() * 0.6);
+      this.yawnDur = yawnDur;
+      this.yawnUntil = ts + yawnDur;
+      this.nextYawnAt = ts + yawnDur + (60000 / phase.yawnPerMin) * (0.7 + rand() * 0.6);
     }
-    const yawnOn = ts < this.yawnUntil;
+    const isYawn = ts < this.yawnUntil;
 
-    if (ph.nodPerMin > 0 && ts >= this.nextNodAt) {
+    if (phase.nodPerMin > 0 && ts >= this.nextNodAt) {
       this.nodUntil = ts + 620;
       this.nodPhase = ts;
-      this.nextNodAt = ts + 620 + (60000 / ph.nodPerMin) * (0.6 + rnd() * 0.8);
+      this.nextNodAt = ts + 620 + (60000 / phase.nodPerMin) * (0.6 + rand() * 0.8);
     }
-    const nodOn = ts < this.nodUntil;
+    const isNod = ts < this.nodUntil;
 
-    // 余弦缓入缓出，模拟眼皮开合
+    // 用半周期余弦做眼皮开合的缓入缓出
     let ear = EAR_OPEN;
-    if (closed) {
-      const u = 1 - (this.blinkUntil - ts) / Math.max(1, this.blinkDur);
-      const edge = Math.min(0.28, 120 / Math.max(1, this.blinkDur));
-      let k = 1;
-      if (u < edge) k = u / edge;
-      else if (u > 1 - edge) k = (1 - u) / edge;
-      k = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, k)));
-      ear = EAR_OPEN + (EAR_CLOSED - EAR_OPEN) * k;
+    if (eyeShut) {
+      const durSafe = Math.max(1, this.blinkDur);
+      const frac = 1 - (this.blinkUntil - ts) / durSafe;
+      const ramp = Math.min(0.28, 120 / durSafe);
+      let env = 1;
+      if (frac < ramp) env = frac / ramp;
+      else if (frac > 1 - ramp) env = (1 - frac) / ramp;
+      env = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, env)));
+      ear = EAR_OPEN + (EAR_CLOSED - EAR_OPEN) * env;
     }
-    ear += (rnd() - 0.5) * 0.006;
+    ear += (rand() - 0.5) * 0.006;
 
-    let mar = MAR_CLOSED + Math.sin(dt / 900) * 0.012;
-    if (yawnOn && this.yawnDur > 0) {
-      const u = unitClamp((ts - this.yawnStart) / this.yawnDur);
-      mar = MAR_CLOSED + (MAR_YAWN - MAR_CLOSED) * Math.sin(Math.PI * u) ** 0.55;
+    let mar = MAR_CLOSED + Math.sin(elapsed / 900) * 0.012;
+    if (isYawn && this.yawnDur > 0) {
+      // 指数压到 0.55 让张嘴波峰更平宽，贴近真实打哈欠
+      const prog = unitClamp((ts - this.yawnStart) / this.yawnDur);
+      mar = MAR_CLOSED + (MAR_YAWN - MAR_CLOSED) * Math.sin(Math.PI * prog) ** 0.55;
     }
-    mar += (rnd() - 0.5) * 0.004;
+    mar += (rand() - 0.5) * 0.004;
 
-    const sway = ph.headSway;
-    let pitch = Math.sin(dt / 2600) * sway * 0.5;
-    const yaw = Math.sin(dt / 3700 + 1.2) * sway;
-    const roll = Math.sin(dt / 4300 + 0.5) * sway * 0.35;
-    if (nodOn) {
-      const u = (ts - this.nodPhase) / 620;
-      pitch += Math.sin(Math.PI * Math.min(1, u)) * 22;
+    const swayAmp = phase.headSway;
+    let pitch = Math.sin(elapsed / 2600) * swayAmp * 0.5;
+    const yaw = Math.sin(elapsed / 3700 + 1.2) * swayAmp;
+    const roll = Math.sin(elapsed / 4300 + 0.5) * swayAmp * 0.35;
+    if (isNod) {
+      const prog = (ts - this.nodPhase) / 620;
+      pitch += Math.sin(Math.PI * Math.min(1, prog)) * 22;
     }
-    if (ph.name === '重度疲劳') pitch += 8 + Math.sin(dt / 1800) * 4;
+    if (phase.name === '重度疲劳') pitch += 8 + Math.sin(elapsed / 1800) * 4;
 
-    const prevP = this._prevPitch;
-    const prevT = this._prevTs;
+    const prevPitch = this._prevPitch;
+    const prevTs = this._prevTs;
     let pitchVel = 0;
-    if (prevP !== undefined && prevT !== undefined && ts > prevT) {
-      pitchVel = ((pitch - prevP) * 1000) / (ts - prevT);
+    if (prevPitch !== undefined && prevTs !== undefined && ts > prevTs) {
+      pitchVel = ((pitch - prevPitch) * 1000) / (ts - prevTs);
     }
     this._prevPitch = pitch;
     this._prevTs = ts;
 
-    const bs = unitClamp((EAR_OPEN - ear) / (EAR_OPEN - EAR_CLOSED)) * 0.95 + 0.03;
-    const jaw = unitClamp((mar - MAR_CLOSED) / (MAR_YAWN - MAR_CLOSED)) * 0.95;
+    const blinkVal = unitClamp((EAR_OPEN - ear) / (EAR_OPEN - EAR_CLOSED)) * 0.95 + 0.03;
+    const jawVal = unitClamp((mar - MAR_CLOSED) / (MAR_YAWN - MAR_CLOSED)) * 0.95;
 
     return {
       ok: true,
       ts,
       simulated: true,
-      phase: ph.name,
+      phase: phase.name,
       landmarks: null,
       ear,
       earL: ear,
@@ -176,11 +182,11 @@ export class SimulatedDriver {
       poseSource: 'simulated',
       scale: 0.22,
       gaze: { h: 0, v: 0 },
-      blend: { eyeBlinkLeft: bs, eyeBlinkRight: bs, jawOpen: jaw },
-      blinkScore: bs,
+      blend: { eyeBlinkLeft: blinkVal, eyeBlinkRight: blinkVal, jawOpen: jawVal },
+      blinkScore: blinkVal,
       squintScore: 0,
       browDown: 0,
-      jawOpen: jaw,
+      jawOpen: jawVal,
     };
   }
 
@@ -199,7 +205,7 @@ export class SimulatedDriver {
     this.nodPhase = 0;
     this.phaseName = '清醒';
     this.cycles = 0;
-    // 固定种子，回放和单测结果可复现
+    // 写死种子，保证回放和单测波形一致
     this._rng = createRng(20250730);
   }
 
@@ -226,12 +232,13 @@ export class SimulatedDriver {
   }
 }
 
+// Mulberry32 轻量伪随机，够确定性回放用
 function createRng(seed) {
-  let s = seed >>> 0;
+  let state = seed >>> 0;
   return function () {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let x = Math.imul(s ^ (s >>> 15), s | 1);
-    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
-    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    state = (state + 0x6d2b79f5) >>> 0;
+    let tmp = Math.imul(state ^ (state >>> 15), state | 1);
+    tmp ^= tmp + Math.imul(tmp ^ (tmp >>> 7), tmp | 61);
+    return ((tmp ^ (tmp >>> 14)) >>> 0) / 4294967296;
   };
 }

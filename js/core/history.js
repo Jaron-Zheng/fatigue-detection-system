@@ -1,26 +1,27 @@
+// 最近 10 次会话摘要的 localStorage 读写，仅存文字指标不含逐帧数据
 export const MAX_HISTORY = 10;
-// 历史遗留，key 别改
+// 老版本就在用的 key，别动
 export const HISTORY_KEY = 'fatigue.history.v1';
 
 export function loadHistory(storage = globalThis.localStorage) {
   try {
-    const raw = storage && storage.getItem(HISTORY_KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return [];
-    return arr.filter((it) => it && typeof it === 'object' && typeof it.endedAt === 'string');
+    const str = storage && storage.getItem(HISTORY_KEY);
+    if (!str) return [];
+    const parsed = JSON.parse(str);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((row) => row && typeof row === 'object' && typeof row.endedAt === 'string');
   } catch {
     return [];
   }
 }
 
+// 新记录塞到队头，超了 MAX_HISTORY 就截掉尾巴
 export function pushHistory(entry, storage = globalThis.localStorage) {
   try {
-    const list = loadHistory(storage);
-    list.unshift(entry);
-    const ret = list.slice(0, MAX_HISTORY);
-    storage.setItem(HISTORY_KEY, JSON.stringify(ret));
-    return ret;
+    const cur = loadHistory(storage);
+    const next = [entry, ...cur].slice(0, MAX_HISTORY);
+    storage.setItem(HISTORY_KEY, JSON.stringify(next));
+    return next;
   } catch {
     return loadHistory(storage);
   }
@@ -30,11 +31,13 @@ export function clearHistory(storage = globalThis.localStorage) {
   try {
     storage.removeItem(HISTORY_KEY);
   } catch {
-    // 隐私模式之类删不掉就算了
+    // 无痕模式删不掉直接跳过
   }
 }
 
+/** 从完整会话 summary 抽轻量历史条目，分数留一位小数 */
 export function summaryToEntry(summary) {
+  const isSim = !!(summary.engine && summary.engine.delegate === '模拟');
   return {
     endedAt: summary.endedAt || new Date().toISOString(),
     durationMs: summary.durationMs || 0,
@@ -49,10 +52,11 @@ export function summaryToEntry(summary) {
     unreliableMs: summary.unreliableMs || 0,
     levelDurations: summary.levelDurations || {},
     counts: summary.counts || {},
-    simulated: !!(summary.engine && summary.engine.delegate === '模拟'),
+    simulated: isSim,
   };
 }
 
 function roundN(v, scale) {
-  return Math.round((v || 0) * scale) / scale;
+  const val = v || 0;
+  return Math.round(val * scale) / scale;
 }

@@ -2,19 +2,22 @@ import { CONFIG } from '../config.js';
 import { TimeWindow, EventWindow, TimeWeightedWindow } from '../util/ring-buffer.js';
 import { clamp } from '../util/math.js';
 
-// 时序指标层：把逐帧 EAR/MAR/姿态统计成 PERCLOS、眨眼、哈欠、点头和走神
+// 按帧进来的 EAR/MAR/头部姿态在这里汇成 PERCLOS、眨眼、哈欠、点头和走神
 export class IndicatorEngine {
   constructor() {
-    const w = CONFIG.window;
-    this.perclosWin = new TimeWeightedWindow(w.perclosSec * 1000, w.maxSampleGapMs);
-    this.closureWin = new TimeWindow(w.perclosSec * 1000, 40);
-    this.earWin = new TimeWindow(w.waveSec * 1000, 40);
-    this.marWin = new TimeWindow(w.waveSec * 1000, 40);
-    this.scoreWin = new TimeWindow(w.waveSec * 1000, 40);
+    const win = CONFIG.window;
+    const perclosMs = win.perclosSec * 1000;
+    const waveMs = win.waveSec * 1000;
+    const rateMs = win.rateSec * 1000;
+    this.perclosWin = new TimeWeightedWindow(perclosMs, win.maxSampleGapMs);
+    this.closureWin = new TimeWindow(perclosMs, 40);
+    this.earWin = new TimeWindow(waveMs, 40);
+    this.marWin = new TimeWindow(waveMs, 40);
+    this.scoreWin = new TimeWindow(waveMs, 40);
 
-    this.blinkWin = new EventWindow(w.rateSec * 1000);
-    this.yawnWin = new EventWindow(w.rateSec * 1000);
-    this.nodWin = new EventWindow(w.rateSec * 1000);
+    this.blinkWin = new EventWindow(rateMs);
+    this.yawnWin = new EventWindow(rateMs);
+    this.nodWin = new EventWindow(rateMs);
 
     this.reset();
   }
@@ -38,6 +41,7 @@ export class IndicatorEngine {
 
     this.mouthOpen = false;
     this.mouthOpenSince = 0;
+    // 初值设成极小负数，保证会话刚开场就能触发，不被不应期挡掉
     this.lastYawnTs = -1e9;
     this.yawnActive = false;
 
@@ -68,17 +72,21 @@ export class IndicatorEngine {
     this._criticalReported = 0;
   }
 
+  // 设置页改完窗口时长后，把各环形缓冲一起同步
   syncWindows() {
-    const w = CONFIG.window;
-    this.perclosWin.setWindow(w.perclosSec * 1000);
-    this.perclosWin.maxGapMs = w.maxSampleGapMs;
-    this.closureWin.setWindow(w.perclosSec * 1000, 40);
-    this.earWin.setWindow(w.waveSec * 1000, 40);
-    this.marWin.setWindow(w.waveSec * 1000, 40);
-    this.scoreWin.setWindow(w.waveSec * 1000, 40);
-    this.blinkWin.setWindow(w.rateSec * 1000);
-    this.yawnWin.setWindow(w.rateSec * 1000);
-    this.nodWin.setWindow(w.rateSec * 1000);
+    const win = CONFIG.window;
+    const perclosMs = win.perclosSec * 1000;
+    const waveMs = win.waveSec * 1000;
+    const rateMs = win.rateSec * 1000;
+    this.perclosWin.setWindow(perclosMs);
+    this.perclosWin.maxGapMs = win.maxSampleGapMs;
+    this.closureWin.setWindow(perclosMs, 40);
+    this.earWin.setWindow(waveMs, 40);
+    this.marWin.setWindow(waveMs, 40);
+    this.scoreWin.setWindow(waveMs, 40);
+    this.blinkWin.setWindow(rateMs);
+    this.yawnWin.setWindow(rateMs);
+    this.nodWin.setWindow(rateMs);
   }
 
   pushScore(ts, score) {
@@ -93,39 +101,49 @@ export class IndicatorEngine {
     };
   }
 
+  // 拿走并清掉本帧新产生的事件，免得时间轴重复画
   drainNewEvents() {
-    const list = this._pending || [];
+    const out = this._pending ? this._pending : [];
     this._pending = [];
-    return list;
+    return out;
   }
 
+  /**
+   * 推进一帧特征，驱动闭眼/眨眼/哈欠/点头状态机
+   * 返回给融合层和仪表盘用的当前指标快照
+   */
   update(feat, calib, quality = null) {
-    const ts = feat.ts;
-    if (this.startTs === null) this.startTs = ts;
-    const dt = this.lastTs !== null ? Math.max(0, Math.min(500, ts - this.lastTs)) : 0;
-    this.lastTs = ts;
+    const now = feat.ts;
+    if (this.startTs === null) this.startTs = now;
+    let dt = 0;
+    if (this.lastTs !== null) {
+      // 单帧步长封顶 500ms，避免切后台或卡顿回来把整段空白记成观测时长
+      dt = Math.max(0, Math.min(500, now - this.lastTs));
+    }
+    this.lastTs = now;
     this.frames++;
 
-    const ev = CONFIG.event;
+    const eventCfg = CONFIG.event;
 
     if (!feat.ok) {
       this.faceLostAccumMs += dt;
-      if (this.faceLostSince === null) this.faceLostSince = ts;
-      if (!this._faceLostReported && ts - this.faceLostSince >= ev.faceLostReportMs) {
+      if (this.faceLostSince === null) this.faceLostSince = now;
+      if (!this._faceLostReported && now - this.faceLostSince >= eventCfg.faceLostReportMs) {
         this._faceLostReported = true;
-        this._push('face_lost', ts, { level: 'info', message: '未检测到人脸' });
+        this._push('face_lost', now, { level: 'info', message: '未检测到人脸' });
       }
-      if (this.eyeState === 'closed') this._closeEyeEpisode(ts, true);
+      // 丢脸时中断正在进行的闭眼段并打断时间加权，防止离座期间被算成长闭眼
+      if (this.eyeState === 'closed') this._closeEyeEpisode(now, true);
       this.perclosWin.interrupt();
-      return this._snapshot(ts, feat, calib, false, false);
+      return this._snapshot(now, feat, calib, false, false);
     }
 
     if (this.faceLostSince !== null) {
       if (this._faceLostReported) {
-        this._push('face_found', ts, {
+        this._push('face_found', now, {
           level: 'info',
           message: '人脸重新捕获',
-          durationMs: ts - this.faceLostSince,
+          durationMs: now - this.faceLostSince,
         });
         this._faceLostReported = false;
       }
@@ -138,49 +156,57 @@ export class IndicatorEngine {
       this.lighting = quality.lighting || this.lighting;
     }
 
-    const qOk = !CONFIG.quality.enabled || !CONFIG.quality.gateFatigueJudgement || this.quality.valid;
-    if (!qOk) {
+    const gateOn = CONFIG.quality.enabled && CONFIG.quality.gateFatigueJudgement;
+    const qualityOk = !gateOn || this.quality.valid;
+    if (!qualityOk) {
       this.qualityBadAccumMs += dt;
       if (this.qualityBadSince === null) {
-        this.qualityBadSince = ts;
-        const msg = this.quality.reasons && this.quality.reasons.length ? this.quality.reasons[0] : '数据质量不足';
-        this._push('quality_low', ts, { level: 'warn', message: msg });
+        this.qualityBadSince = now;
+        const hasReason = this.quality.reasons && this.quality.reasons.length;
+        const reason = hasReason ? this.quality.reasons[0] : '数据质量不足';
+        this._push('quality_low', now, { level: 'warn', message: reason });
       }
-      if (this.eyeState === 'closed') this._closeEyeEpisode(ts, true);
+      if (this.eyeState === 'closed') this._closeEyeEpisode(now, true);
       this.perclosWin.interrupt();
-      return this._snapshot(ts, feat, calib, true, false);
+      return this._snapshot(now, feat, calib, true, false);
     }
     if (this.qualityBadSince !== null) {
-      this._push('quality_ok', ts, { level: 'info', message: '数据质量恢复' });
+      this._push('quality_ok', now, { level: 'info', message: '数据质量恢复' });
       this.qualityBadSince = null;
     }
 
-    // 只有脸在且画质合格才走有效观测时钟
+    // 只有检测到脸且画质过关时才推进有效观测时间
     this.observeAccumMs += dt;
 
-    // 抬头/低头会让几何 EAR 被投影压扁，必须靠语义通道否决，不然会一路误报长闭眼
-    const c = this._closureDegree(feat, calib);
-    const veto = Number.isFinite(feat.blinkScore) && this._semClosure(feat, calib) < CONFIG.quality.semanticOpenVeto;
-    const closed = c >= ev.eyeCloseOn && !veto;
+    // 俯仰角一大几何 EAR 容易被压扁，得靠语义通道否决，免得一直误报长闭眼
+    const closureDeg = this._closureDegree(feat, calib);
+    const semVeto = Number.isFinite(feat.blinkScore) && this._semClosure(feat, calib) < CONFIG.quality.semanticOpenVeto;
+    const isClosed = closureDeg >= eventCfg.eyeCloseOn && !semVeto;
 
-    this.closureWin.push(ts, c);
-    this.perclosWin.push(ts, closed);
-    this.earWin.push(ts, Number.isFinite(feat.ear) ? feat.ear : 0);
-    this.marWin.push(ts, Number.isFinite(feat.mar) ? feat.mar : 0);
+    const earVal = Number.isFinite(feat.ear) ? feat.ear : 0;
+    const marVal = Number.isFinite(feat.mar) ? feat.mar : 0;
+    this.closureWin.push(now, closureDeg);
+    this.perclosWin.push(now, isClosed);
+    this.earWin.push(now, earVal);
+    this.marWin.push(now, marVal);
 
-    // 双阈值滞回判闭眼（eyeCloseOn 进、eyeCloseOff 出），防止边界来回抖动
-    if (this.eyeState === 'open' && closed) {
-      this.eyeState = 'closed';
-      this.eyeStateSince = ts;
-    } else if (this.eyeState === 'closed' && (c <= ev.eyeCloseOff || veto)) {
-      this._closeEyeEpisode(ts, false);
+    // 滞回判闭眼：上沿 eyeCloseOn 触发，回落到 eyeCloseOff 才算睁开，防边界抖动
+    if (this.eyeState === 'open') {
+      if (isClosed) {
+        this.eyeState = 'closed';
+        this.eyeStateSince = now;
+      }
+    } else if (this.eyeState === 'closed' && (closureDeg <= eventCfg.eyeCloseOff || semVeto)) {
+      this._closeEyeEpisode(now, false);
     }
-    this.currentClosureMs = this.eyeState === 'closed' ? ts - this.eyeStateSince : 0;
+    this.currentClosureMs = this.eyeState === 'closed' ? now - this.eyeStateSince : 0;
 
-    if (this.eyeState === 'closed' && this.currentClosureMs >= ev.criticalClosureMs) {
-      if (!this._criticalReported || ts - this._criticalReported > 3000) {
-        this._criticalReported = ts;
-        this._push('critical_closure', ts, {
+    if (this.eyeState === 'closed' && this.currentClosureMs >= eventCfg.criticalClosureMs) {
+      // 持续闭眼期间每 3 秒最多补一条事件，省得把时间轴刷爆
+      const needReport = !this._criticalReported || now - this._criticalReported > 3000;
+      if (needReport) {
+        this._criticalReported = now;
+        this._push('critical_closure', now, {
           level: 'danger',
           durationMs: this.currentClosureMs,
           message: `持续闭眼 ${(this.currentClosureMs / 1000).toFixed(1)}s`,
@@ -188,163 +214,170 @@ export class IndicatorEngine {
       }
     }
 
-    this._updateYawn(feat, calib, ts);
-    this._updateNod(feat, ts);
-    this._updateHeadDeviation(feat, calib, ts, dt);
+    this._updateYawn(feat, calib, now);
+    this._updateNod(feat, now);
+    this._updateHeadDeviation(feat, calib, now, dt);
 
-    return this._snapshot(ts, feat, calib, true);
+    return this._snapshot(now, feat, calib, true);
   }
 
-  // 点头：俯仰角速度尖峰超阈值，带不应期避免一次点头重复计数
+  // 俯仰角速度突然拉高算点头，加不应期防止一次动作记多次
   _updateNod(feat, ts) {
     if (!Number.isFinite(feat.pitchVel)) return;
-    const ev = CONFIG.event;
-    const spd = Math.abs(feat.pitchVel);
-    if (spd >= ev.nodPitchVelDegPerSec && ts - this.lastNodTs >= ev.nodRefractoryMs) {
-      this.lastNodTs = ts;
-      this.nodWin.push(ts, spd);
-      this._push('nod', ts, {
-        level: 'warn',
-        pitchVel: feat.pitchVel,
-        message: `点头动作 ${spd.toFixed(0)}°/s`,
-      });
-    }
+    const eventCfg = CONFIG.event;
+    const speed = Math.abs(feat.pitchVel);
+    if (speed < eventCfg.nodPitchVelDegPerSec || ts - this.lastNodTs < eventCfg.nodRefractoryMs) return;
+    this.lastNodTs = ts;
+    this.nodWin.push(ts, speed);
+    this._push('nod', ts, {
+      level: 'warn',
+      pitchVel: feat.pitchVel,
+      message: `点头动作 ${speed.toFixed(0)}°/s`,
+    });
   }
 
-  // 哈欠：MAR 和下巴张开系数同时达标，且持续够久（滤掉正常说话）
+  // 哈欠要 MAR 和下巴张开度一起过线并维持够久，过滤掉说话
   _updateYawn(feat, calib, ts) {
-    const ev = CONFIG.event;
-    const marHit = Number.isFinite(feat.mar) && feat.mar >= calib.marOpenThresh;
-    const jawHit = Number.isFinite(feat.jawOpen) ? feat.jawOpen > 0.45 : true;
-    const open = marHit && jawHit;
+    const eventCfg = CONFIG.event;
+    const marOk = Number.isFinite(feat.mar) && feat.mar >= calib.marOpenThresh;
+    // 没拿到 blendshape 时 jawOpen 是 NaN，退回单靠 MAR 判定
+    const jawOk = !Number.isFinite(feat.jawOpen) || feat.jawOpen > 0.45;
+    const isOpen = marOk && jawOk;
 
-    if (open && !this.mouthOpen) {
+    if (isOpen && !this.mouthOpen) {
       this.mouthOpen = true;
       this.mouthOpenSince = ts;
       this.yawnActive = false;
-    } else if (!open && this.mouthOpen) {
-      const dur = ts - this.mouthOpenSince;
+    } else if (!isOpen && this.mouthOpen) {
+      const span = ts - this.mouthOpenSince;
       this.mouthOpen = false;
       if (this.yawnActive) {
-        this._push('yawn_end', ts, { level: 'info', durationMs: dur });
+        this._push('yawn_end', ts, { level: 'info', durationMs: span });
       }
       this.yawnActive = false;
-    } else if (open && this.mouthOpen && !this.yawnActive) {
-      const dur = ts - this.mouthOpenSince;
-      if (dur >= ev.yawnMinMs && ts - this.lastYawnTs >= ev.yawnRefractoryMs) {
+    } else if (isOpen && this.mouthOpen && !this.yawnActive) {
+      const span = ts - this.mouthOpenSince;
+      if (span >= eventCfg.yawnMinMs && ts - this.lastYawnTs >= eventCfg.yawnRefractoryMs) {
         this.yawnActive = true;
         this.lastYawnTs = ts;
-        this.yawnWin.push(ts, dur);
+        this.yawnWin.push(ts, span);
         this._push('yawn', ts, {
           level: 'warn',
-          durationMs: dur,
+          durationMs: span,
           mar: feat.mar,
           message: '检测到哈欠',
         });
       }
     }
-    this.mouthOpenMs = open ? ts - this.mouthOpenSince : 0;
+    this.mouthOpenMs = isOpen ? ts - this.mouthOpenSince : 0;
   }
 
-  // 走神：俯仰或偏航偏离标定零点超阈值，累计占比并在持续超限时记事件
+  // 俯仰/偏航离标定零点太远算偏离，累计占比，连续超限记一次走神
   _updateHeadDeviation(feat, calib, ts, dt) {
-    const ev = CONFIG.event;
-    const dp = Math.abs((Number.isFinite(feat.pitch) ? feat.pitch : calib.pitch0) - calib.pitch0);
-    const dy = Math.abs((Number.isFinite(feat.yaw) ? feat.yaw : calib.yaw0) - calib.yaw0);
-    const away = dp > ev.headDeviationDeg || dy > ev.headDeviationDeg;
+    const eventCfg = CONFIG.event;
+    const curPitch = Number.isFinite(feat.pitch) ? feat.pitch : calib.pitch0;
+    const curYaw = Number.isFinite(feat.yaw) ? feat.yaw : calib.yaw0;
+    const deltaPitch = Math.abs(curPitch - calib.pitch0);
+    const deltaYaw = Math.abs(curYaw - calib.yaw0);
+    const offAxis = deltaPitch > eventCfg.headDeviationDeg || deltaYaw > eventCfg.headDeviationDeg;
 
-    if (away) this.deviationAccumMs += dt;
+    if (offAxis) this.deviationAccumMs += dt;
 
-    if (away && !this.headDeviating) {
+    if (offAxis && !this.headDeviating) {
       this.headDeviating = true;
       this.headDeviateSince = ts;
       this._distractionReported = false;
-    } else if (!away && this.headDeviating) {
+    } else if (!offAxis && this.headDeviating) {
       this.headDeviating = false;
-    } else if (away && this.headDeviating && !this._distractionReported) {
-      if (ts - this.headDeviateSince >= ev.distractionMinMs) {
+    } else if (offAxis && this.headDeviating && !this._distractionReported) {
+      const held = ts - this.headDeviateSince;
+      if (held >= eventCfg.distractionMinMs) {
         this._distractionReported = true;
         this._push('distraction', ts, {
           level: 'warn',
-          pitch: dp,
-          yaw: dy,
-          message: `头部偏离正前方 ${((ts - this.headDeviateSince) / 1000).toFixed(1)}s`,
+          pitch: deltaPitch,
+          yaw: deltaYaw,
+          message: `头部偏离正前方 ${(held / 1000).toFixed(1)}s`,
         });
       }
     }
     this.headDeviateMs = this.headDeviating ? ts - this.headDeviateSince : 0;
   }
 
-  // 之前用 max(geo, sem) 仰头误报太狠，改成 0.6/0.4 加权后再叠 semanticOpenVeto
+  // 早先 max(geo, sem) 仰头误报太高，现在 0.6/0.4 混完再叠 semanticOpenVeto
   _closureDegree(feat, calib) {
-    const hi = calib.earBaseline;
-    const lo = calib.earCloseThresh;
-    let g = NaN;
-    if (Number.isFinite(feat.ear) && hi > lo) {
-      g = Math.min(1, clamp((hi - feat.ear) / (hi - lo), 0, 1.25));
+    const base = calib.earBaseline;
+    const closeThresh = calib.earCloseThresh;
+    let geo = NaN;
+    if (Number.isFinite(feat.ear) && base > closeThresh) {
+      geo = Math.min(1, clamp((base - feat.ear) / (base - closeThresh), 0, 1.25));
     }
-    const s = this._semClosure(feat, calib);
-    if (!Number.isFinite(g) && !Number.isFinite(s)) return 0;
-    if (!Number.isFinite(g)) return s;
-    if (!Number.isFinite(s)) return g;
-    return clamp(0.6 * g + 0.4 * s, 0, 1);
+    const sem = this._semClosure(feat, calib);
+    const geoOk = Number.isFinite(geo);
+    const semOk = Number.isFinite(sem);
+    if (!geoOk && !semOk) return 0;
+    if (!geoOk) return sem;
+    if (!semOk) return geo;
+    return clamp(0.6 * geo + 0.4 * sem, 0, 1);
   }
 
   _semClosure(feat, calib) {
     if (!Number.isFinite(feat.blinkScore)) return NaN;
-    const base = calib.blinkScoreBaseline || 0.05;
-    return clamp((feat.blinkScore - base) / (0.92 - base), 0, 1);
+    const blinkBase = calib.blinkScoreBaseline || 0.05;
+    // MediaPipe 闭眼系数很难拉满到 1.0，上限压到 0.92 再归一
+    return clamp((feat.blinkScore - blinkBase) / (0.92 - blinkBase), 0, 1);
   }
 
+  // 收口一段闭眼：aborted=true 表示丢脸或低质打断，只复位不计入眨眼/微睡眠
   _closeEyeEpisode(ts, aborted) {
-    const dur = ts - this.eyeStateSince;
+    const span = ts - this.eyeStateSince;
     this.eyeState = 'open';
     this.currentClosureMs = 0;
     this._criticalReported = 0;
     if (aborted) return;
 
-    const ev = CONFIG.event;
-    this.closureHistory.push({ ts, dur });
-    const cutoff = ts - CONFIG.window.perclosSec * 1000;
-    while (this.closureHistory.length && this.closureHistory[0].ts < cutoff) {
+    const eventCfg = CONFIG.event;
+    this.closureHistory.push({ ts, dur: span });
+    const minTs = ts - CONFIG.window.perclosSec * 1000;
+    while (this.closureHistory.length && this.closureHistory[0].ts < minTs) {
       this.closureHistory.shift();
     }
 
-    if (dur >= ev.blinkMinMs && dur <= ev.blinkMaxMs) {
-      this.blinkWin.push(ts, dur);
-      this.lastBlinkDurations.push(dur);
+    if (span >= eventCfg.blinkMinMs && span <= eventCfg.blinkMaxMs) {
+      this.blinkWin.push(ts, span);
+      this.lastBlinkDurations.push(span);
       if (this.lastBlinkDurations.length > 60) this.lastBlinkDurations.shift();
-      this._push('blink', ts, { level: 'info', durationMs: dur });
-    } else if (dur > ev.microsleepMs) {
-      // 超长闭眼不塞进 blinkWin，不然平均眨眼时长和频次会被拉歪
+      this._push('blink', ts, { level: 'info', durationMs: span });
+    } else if (span > eventCfg.microsleepMs) {
+      // 长闭眼别放进 blinkWin，会拖歪平均眨眼时长和频次
       this._push('microsleep', ts, {
-        level: dur >= ev.criticalClosureMs ? 'danger' : 'warn',
-        durationMs: dur,
-        message: `长时闭眼 ${(dur / 1000).toFixed(2)}s`,
+        level: span >= eventCfg.criticalClosureMs ? 'danger' : 'warn',
+        durationMs: span,
+        message: `长时闭眼 ${(span / 1000).toFixed(2)}s`,
       });
     }
   }
 
   _snapshot(ts, feat, calib, facePresent, dataValid = true) {
-    const obs = this.observeAccumMs;
-    const w = CONFIG.window;
+    const obsMs = this.observeAccumMs;
+    const win = CONFIG.window;
 
-    // 刚开测前几秒样本太少，PERCLOS 满观察时长和最少点数后才参与打分
-    const pObs = this.perclosWin.observedMs(ts);
-    const pCnt = this.perclosWin.sampleCount;
-    const perclosReady = pObs >= w.perclosMinObservationSec * 1000 && pCnt >= w.perclosMinSamples;
-    const perclos = this.perclosWin.ratio(ts);
+    // 刚启动那几秒点太少，PERCLOS 凑够观测时长和最少样本数再算有效
+    const perclosObsMs = this.perclosWin.observedMs(ts);
+    const perclosSamples = this.perclosWin.sampleCount;
+    const perclosReady = perclosObsMs >= win.perclosMinObservationSec * 1000 && perclosSamples >= win.perclosMinSamples;
+    const perclosVal = this.perclosWin.ratio(ts);
 
-    const winStart = ts - w.perclosSec * 1000;
-    let mx = 0;
-    for (let i = 0; i < this.closureHistory.length; i++) {
-      const ep = this.closureHistory[i];
-      const len = Math.max(0, ep.ts - Math.max(ep.ts - ep.dur, winStart));
-      if (len > mx) mx = len;
+    // 跨过滑窗左边界的历史闭眼段只截留在窗内的那一截
+    const edgeTs = ts - win.perclosSec * 1000;
+    let peakMs = 0;
+    for (const seg of this.closureHistory) {
+      const overlap = Math.max(0, seg.ts - Math.max(seg.ts - seg.dur, edgeTs));
+      if (overlap > peakMs) peakMs = overlap;
     }
-    if (this.currentClosureMs > mx) mx = this.currentClosureMs;
+    if (this.currentClosureMs > peakMs) peakMs = this.currentClosureMs;
 
-    const lostDenom = this.faceLostAccumMs + obs;
+    const totalTrackedMs = this.faceLostAccumMs + obsMs;
     const latestClosure = this.closureWin.latest();
 
     return {
@@ -354,7 +387,7 @@ export class IndicatorEngine {
       quality: this.quality,
       lighting: this.lighting,
       qualityBadMs: this.qualityBadSince === null ? 0 : ts - this.qualityBadSince,
-      observedMs: obs,
+      observedMs: obsMs,
       sessionMs: this.startTs === null ? 0 : ts - this.startTs,
       faceLostMs: this.faceLostSince === null ? 0 : Math.max(0, ts - this.faceLostSince),
 
@@ -362,17 +395,18 @@ export class IndicatorEngine {
       eyeState: this.eyeState,
       currentClosureMs: this.currentClosureMs,
 
-      perclos,
+      perclos: perclosVal,
       perclosReady,
-      perclosObservedMs: pObs,
-      perclosSamples: pCnt,
-      maxClosureMs: mx,
-      blinkRate: this.blinkWin.ratePerMinute(ts, obs),
+      perclosObservedMs: perclosObsMs,
+      perclosSamples,
+      maxClosureMs: peakMs,
+      // 频次分母用有效观测时长 obsMs，别把丢脸和低质时段摊进来拉低频率
+      blinkRate: this.blinkWin.ratePerMinute(ts, obsMs),
       avgBlinkMs: this.blinkWin.meanPayload(ts),
-      yawnRate: this.yawnWin.ratePerMinute(ts, obs),
-      nodRate: this.nodWin.ratePerMinute(ts, obs),
-      headDevRatio: obs > 0 ? clamp(this.deviationAccumMs / obs, 0, 1) : 0,
-      faceLostRatio: lostDenom > 0 ? clamp(this.faceLostAccumMs / lostDenom, 0, 1) : 0,
+      yawnRate: this.yawnWin.ratePerMinute(ts, obsMs),
+      nodRate: this.nodWin.ratePerMinute(ts, obsMs),
+      headDevRatio: obsMs > 0 ? clamp(this.deviationAccumMs / obsMs, 0, 1) : 0,
+      faceLostRatio: totalTrackedMs > 0 ? clamp(this.faceLostAccumMs / totalTrackedMs, 0, 1) : 0,
 
       mouthOpenMs: this.mouthOpenMs || 0,
       headDeviateMs: this.headDeviateMs || 0,
@@ -387,7 +421,7 @@ export class IndicatorEngine {
   }
 
   _totals() {
-    const res = {
+    const acc = {
       blink: 0,
       microsleep: 0,
       yawn: 0,
@@ -397,25 +431,25 @@ export class IndicatorEngine {
       faceLost: 0,
       qualityLow: 0,
     };
-    for (const e of this.events) {
-      const k = eventBucket[e.type];
-      if (k) res[k]++;
+    for (let i = 0; i < this.events.length; i++) {
+      const key = eventBucket[this.events[i].type];
+      if (key) acc[key]++;
     }
-    return res;
+    return acc;
   }
 
   _emit(type, ts, detail = {}) {
-    const rec = { type, ts, wallClock: Date.now(), ...detail };
-    this.events.push(rec);
+    const item = { type, ts, wallClock: Date.now(), ...detail };
+    this.events.push(item);
     if (this.events.length > CONFIG.record.maxEvents) this.events.shift();
-    return rec;
+    return item;
   }
 
   _push(type, ts, detail) {
-    const rec = this._emit(type, ts, detail);
+    const item = this._emit(type, ts, detail);
     if (!this._pending) this._pending = [];
-    this._pending.push(rec);
-    return rec;
+    this._pending.push(item);
+    return item;
   }
 }
 

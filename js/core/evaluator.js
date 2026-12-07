@@ -1,4 +1,4 @@
-// 离线视频评测：按固定步长 seek 取帧，走实时同款算法链再对人工标注
+// 视频离线评测：固定步长 seek 抽帧，跑同一套实时链路再对比标注
 
 import { CONFIG } from '../config.js';
 import { FeatureExtractor } from './features.js';
@@ -19,20 +19,24 @@ export class VideoEvaluator {
     this.cancelled = true;
   }
 
+  /**
+   * 按固定步长跑完标定与全片推理
+   * 传了人工标注时顺带算出混淆矩阵和响应延迟
+   */
   async run(opts = undefined) {
-    const o = opts || {};
-    const cfg = CONFIG.evaluation;
-    const stepMs = o.stepMs || cfg.stepMs;
-    const calibSec = o.calibSec === undefined ? cfg.calibSec : o.calibSec;
-    const anno = o.annotation || null;
-    const posFrom = o.positiveFrom || 'mild';
-    const cb = o.onProgress;
-    const annoSnap = anno ? anno.toJSON() : [];
+    const opt = opts || {};
+    const evalCfg = CONFIG.evaluation;
+    const stepMs = opt.stepMs || evalCfg.stepMs;
+    const calibSec = opt.calibSec === undefined ? evalCfg.calibSec : opt.calibSec;
+    const annotation = opt.annotation || null;
+    const positiveFrom = opt.positiveFrom || 'mild';
+    const onProgress = opt.onProgress;
+    const annoData = annotation ? annotation.toJSON() : [];
 
-    const dur = this.source.duration;
-    if (!(dur > 0)) return { error: '无法获取视频时长，请确认文件完整' };
+    const durationSec = this.source.duration;
+    if (!(durationSec > 0)) return { error: '无法获取视频时长，请确认文件完整' };
 
-    // 步长超过断档阈值的话每帧都会被判间断，PERCLOS 永远攒不起来
+    // 步长大于断档上限会让每帧都算间断，PERCLOS 攒不出来
     if (stepMs > CONFIG.window.maxSampleGapMs) {
       return {
         error:
@@ -42,116 +46,120 @@ export class VideoEvaluator {
     }
 
     this.cancelled = false;
-    const fx = new FeatureExtractor();
-    const cal = new Calibrator();
-    const ind = new IndicatorEngine();
-    const fus = new FusionEngine();
-    const ar = this.source.aspect;
+    const extractor = new FeatureExtractor();
+    const calibrator = new Calibrator();
+    const indicatorEngine = new IndicatorEngine();
+    const fusionEngine = new FusionEngine();
+    const aspect = this.source.aspect;
 
-    // MediaPipe VIDEO 模式时间戳必须单调递增，先要一段基准
-    const baseTs = this.engine.reserveTimestampBase(2000);
-    const calWinMs = Math.ceil(Math.min(calibSec, dur) * 1000) + stepMs;
-    const evalBase = baseTs + calWinMs + 1000;
+    // VIDEO 模式要求 ts 严格递增，先预留起点；标定段和评测段之间再空出 1s 缓冲
+    const tsBase = this.engine.reserveTimestampBase(2000);
+    const calSpan = Math.ceil(Math.min(calibSec, durationSec) * 1000) + stepMs;
+    const runBase = tsBase + calSpan + 1000;
 
-    let calRes;
-    let calMeta = { used: false };
+    let calib;
+    let calibMeta = { used: false };
     if (calibSec > 0) {
-      const savedDur = CONFIG.calibration.durationSec;
+      // Calibrator 直接读全局 durationSec，临时覆写后务必在 finally 里还原
+      const prevDur = CONFIG.calibration.durationSec;
       try {
         CONFIG.calibration.durationSec = calibSec;
-        cal.start(0);
-        const endSec = Math.min(calibSec, dur);
-        const total = Math.max(1, Math.ceil((endSec * 1000) / stepMs));
-        let cnt = 0;
-        if (cb) cb(0, total, 0, 'calib');
-        for (let t = 0; t < endSec; t += stepMs / 1000) {
+        calibrator.start(0);
+        const calEnd = Math.min(calibSec, durationSec);
+        const calTotal = Math.max(1, Math.ceil((calEnd * 1000) / stepMs));
+        let calIdx = 0;
+        if (onProgress) onProgress(0, calTotal, 0, 'calib');
+        for (let t = 0; t < calEnd; t += stepMs / 1000) {
           if (this.cancelled) return { cancelled: true };
           await this.source.seekTo(t);
           const ms = t * 1000;
-          const det = this.engine.detect(this.source.video, Math.round(baseTs + ms), true);
-          const feat = det ? fx.extract(det, ms, ar) : { ok: false, ts: ms };
-          cnt++;
-          if (cb && (cnt % 8 === 0 || cnt === total)) cb(cnt, total, t, 'calib');
-          if (cal.feed(feat, ms)) break;
+          const det = this.engine.detect(this.source.video, Math.round(tsBase + ms), true);
+          const feat = det ? extractor.extract(det, ms, aspect) : { ok: false, ts: ms };
+          calIdx++;
+          if (onProgress && (calIdx % 8 === 0 || calIdx === calTotal)) onProgress(calIdx, calTotal, t, 'calib');
+          if (calibrator.feed(feat, ms)) break;
         }
-        if (cal.state !== CalibState.DONE) cal._finish();
+        // 视频总长比 calibSec 还短时 feed 不会自动收尾，这里主动触发一次 _finish
+        if (calibrator.state !== CalibState.DONE) calibrator._finish();
       } finally {
-        CONFIG.calibration.durationSec = savedDur;
+        CONFIG.calibration.durationSec = prevDur;
       }
 
-      calRes = cal.result;
-      calMeta = {
+      calib = calibrator.result;
+      calibMeta = {
         used: true,
-        ok: !!(calRes && calRes.ok),
-        reason: calRes && calRes.reason,
-        earBaseline: calRes && calRes.earBaseline,
-        earCloseThresh: calRes && calRes.earCloseThresh,
-        quality: calRes && calRes.qualityLabel,
-        sampleCount: calRes && calRes.sampleCount,
+        ok: !!(calib && calib.ok),
+        reason: calib && calib.reason,
+        earBaseline: calib && calib.earBaseline,
+        earCloseThresh: calib && calib.earCloseThresh,
+        quality: calib && calib.qualityLabel,
+        sampleCount: calib && calib.sampleCount,
         durationSec: calibSec,
       };
     }
 
-    if (!calRes || !calRes.ok) {
-      calRes = cal.useFallback();
-      calMeta.fallback = true;
+    if (!calib || !calib.ok) {
+      calib = calibrator.useFallback();
+      calibMeta.fallback = true;
     }
 
-    fx.reset();
-    const list = [];
-    const totalSteps = Math.max(1, Math.floor((dur * 1000) / stepMs));
-    let done = 0;
-    let lostCnt = 0;
+    // 评测阶段重新从 t=0 扫全片，先清掉标定留下的中值滤波缓存
+    extractor.reset();
+    const rows = [];
+    const allSteps = Math.max(1, Math.floor((durationSec * 1000) / stepMs));
+    let stepIdx = 0;
+    let lostCount = 0;
 
-    for (let ms = 0; ms < dur * 1000; ms += stepMs) {
+    for (let ms = 0; ms < durationSec * 1000; ms += stepMs) {
       if (this.cancelled) return { cancelled: true };
       const tSec = ms / 1000;
       await this.source.seekTo(tSec);
 
-      const det = this.engine.detect(this.source.video, Math.round(evalBase + ms), true);
-      const feat = det ? fx.extract(det, ms, ar) : { ok: false, ts: ms };
-      if (!feat.ok) lostCnt++;
+      const det = this.engine.detect(this.source.video, Math.round(runBase + ms), true);
+      const feat = det ? extractor.extract(det, ms, aspect) : { ok: false, ts: ms };
+      if (!feat.ok) lostCount++;
 
-      let q = null;
+      let quality = null;
       if (feat.ok && feat.landmarks) {
-        q = {
-          face: evaluateFaceQuality(feat.landmarks, ar, feat, calRes),
+        // 离线抽帧跳过 canvas 亮度回读，省去每帧一次 GPU 像素拷贝
+        quality = {
+          face: evaluateFaceQuality(feat.landmarks, aspect, feat, calib),
           lighting: { valid: true, label: '光照未评估' },
         };
       }
 
-      const ix = ind.update(feat, calRes, q);
-      const fz = fus.evaluate(ix, calRes);
-      ind.pushScore(ms, fz.score);
+      const indicators = indicatorEngine.update(feat, calib, quality);
+      const fusion = fusionEngine.evaluate(indicators);
+      indicatorEngine.pushScore(ms, fusion.score);
 
-      list.push({
+      rows.push({
         tSec: Number(tSec.toFixed(3)),
         tMs: Math.round(ms),
-        score: Number(fz.score.toFixed(2)),
-        raw: Number(fz.raw.toFixed(2)),
-        level: fz.level,
-        unreliable: fz.unreliable,
-        perclos: Number(ix.perclos.toFixed(4)),
-        perclosReady: ix.perclosReady,
-        maxClosureMs: Math.round(ix.maxClosureMs),
-        currentClosureMs: Math.round(ix.currentClosureMs),
-        blinkRate: Number(ix.blinkRate.toFixed(2)),
-        avgBlinkMs: Number.isFinite(ix.avgBlinkMs) ? Math.round(ix.avgBlinkMs) : null,
-        yawnRate: Number(ix.yawnRate.toFixed(3)),
-        nodRate: Number(ix.nodRate.toFixed(3)),
-        headDevRatio: Number(ix.headDevRatio.toFixed(3)),
+        score: Number(fusion.score.toFixed(2)),
+        raw: Number(fusion.raw.toFixed(2)),
+        level: fusion.level,
+        unreliable: fusion.unreliable,
+        perclos: Number(indicators.perclos.toFixed(4)),
+        perclosReady: indicators.perclosReady,
+        maxClosureMs: Math.round(indicators.maxClosureMs),
+        currentClosureMs: Math.round(indicators.currentClosureMs),
+        blinkRate: Number(indicators.blinkRate.toFixed(2)),
+        avgBlinkMs: Number.isFinite(indicators.avgBlinkMs) ? Math.round(indicators.avgBlinkMs) : null,
+        yawnRate: Number(indicators.yawnRate.toFixed(3)),
+        nodRate: Number(indicators.nodRate.toFixed(3)),
+        headDevRatio: Number(indicators.headDevRatio.toFixed(3)),
         ear: feat.ok && Number.isFinite(feat.ear) ? Number(feat.ear.toFixed(4)) : null,
         mar: feat.ok && Number.isFinite(feat.mar) ? Number(feat.mar.toFixed(4)) : null,
         pitch: feat.ok && Number.isFinite(feat.pitch) ? Number(feat.pitch.toFixed(2)) : null,
         yaw: feat.ok && Number.isFinite(feat.yaw) ? Number(feat.yaw.toFixed(2)) : null,
         facePresent: feat.ok ? 1 : 0,
-        dataValid: ix.dataValid === false ? 0 : 1,
+        dataValid: indicators.dataValid === false ? 0 : 1,
       });
 
-      done++;
-      if (cb && (done % 8 === 0 || done === totalSteps)) cb(done, totalSteps, tSec, 'eval');
-      // 隔几帧让一下主线程，不然进度条卡死
-      if (done % 4 === 0) await new Promise((r) => setTimeout(r, 0));
+      stepIdx++;
+      if (onProgress && (stepIdx % 8 === 0 || stepIdx === allSteps)) onProgress(stepIdx, allSteps, tSec, 'eval');
+      // 每隔几帧让出事件循环，免得 UI 进度条不动
+      if (stepIdx % 4 === 0) await new Promise((r) => setTimeout(r, 0));
     }
 
     let metrics = null;
@@ -159,78 +167,84 @@ export class VideoEvaluator {
     let sweep = null;
     let labelStats = null;
 
-    if (anno && anno.intervals.length) {
+    if (annotation && annotation.intervals.length) {
       const pairs = [];
       const series = [];
-      const tally = { normal: 0, fatigue: 0, ignore: 0, unlabeled: 0 };
+      const counts = { normal: 0, fatigue: 0, ignore: 0, unlabeled: 0 };
 
-      for (let i = 0; i < list.length; i++) {
-        const s = list[i];
-        const truth = anno.labelAt(s.tSec) || 'unlabeled';
-        s.truth = truth;
-        pairs.push({ truth, pred: s.level, weightMs: stepMs });
-        series.push({ tSec: s.tSec, truth, pred: s.level });
-        tally[truth] = (tally[truth] || 0) + 1;
+      for (const row of rows) {
+        const truth = annotation.labelAt(row.tSec) || 'unlabeled';
+        row.truth = truth;
+        pairs.push({ truth, pred: row.level, weightMs: stepMs });
+        series.push({ tSec: row.tSec, truth, pred: row.level });
+        counts[truth] = (counts[truth] || 0) + 1;
       }
 
-      metrics = computeMetrics(pairs, posFrom);
-      latency = computeLatency(series, posFrom);
+      metrics = computeMetrics(pairs, positiveFrom);
+      latency = computeLatency(series, positiveFrom);
       sweep = sweepPositiveThreshold(pairs);
 
-      const secs = {};
-      for (const k of Object.keys(tally)) secs[k] = (tally[k] * stepMs) / 1000;
-      labelStats = { counts: tally, secs, coverageSec: anno.coverage };
+      const secMap = {};
+      for (const k of Object.keys(counts)) {
+        secMap[k] = (counts[k] * stepMs) / 1000;
+      }
+      labelStats = { counts, secs: secMap, coverageSec: annotation.coverage };
     }
 
-    const events = ind.events.map((e) => ({
-      type: e.type,
-      tSec: Number((e.ts / 1000).toFixed(2)),
-      level: e.level || 'info',
-      message: e.message || '',
-      durationMs: e.durationMs || null,
-    }));
+    const events = [];
+    for (const ev of indicatorEngine.events) {
+      events.push({
+        type: ev.type,
+        tSec: Number((ev.ts / 1000).toFixed(2)),
+        level: ev.level || 'info',
+        message: ev.message || '',
+        durationMs: ev.durationMs || null,
+      });
+    }
 
+    const lostRatio = rows.length ? lostCount / rows.length : 0;
     return {
       ok: true,
       file: this.source.file ? { name: this.source.file.name, sizeBytes: this.source.file.size } : null,
       video: {
-        durationSec: Number(dur.toFixed(2)),
+        durationSec: Number(durationSec.toFixed(2)),
         width: this.source.video.videoWidth,
         height: this.source.video.videoHeight,
       },
-      config: { stepMs, calibSec, positiveFrom: posFrom },
-      calibration: calMeta,
-      annotation: annoSnap,
-      samples: list,
+      config: { stepMs, calibSec, positiveFrom },
+      calibration: calibMeta,
+      annotation: annoData,
+      samples: rows,
       events,
       metrics,
       latency,
       sweep,
       labelStats,
+      // 丢脸超过 35% 认为画面不可靠，UI 会弹红框提醒不适合算准确率
       quality: {
-        faceLostPoints: lostCnt,
-        faceLostRatio: list.length ? lostCnt / list.length : 0,
-        usable: list.length > 0 && lostCnt / list.length < 0.35,
+        faceLostPoints: lostCount,
+        faceLostRatio: lostRatio,
+        usable: rows.length > 0 && lostRatio < 0.35,
       },
-      summary: makeEvalSummary(list, stepMs),
+      summary: makeEvalSummary(rows, stepMs),
     };
   }
 }
 
 function makeEvalSummary(samples, stepMs) {
-  const acc = { awake: 0, mild: 0, moderate: 0, severe: 0 };
+  const secsByLevel = { awake: 0, mild: 0, moderate: 0, severe: 0 };
   let peak = 0;
   let sum = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const s = samples[i];
-    if (s.score > peak) peak = s.score;
-    sum += s.score;
-    acc[s.level] = (acc[s.level] || 0) + stepMs / 1000;
+  const stepSec = stepMs / 1000;
+  for (const item of samples) {
+    if (item.score > peak) peak = item.score;
+    sum += item.score;
+    secsByLevel[item.level] = (secsByLevel[item.level] || 0) + stepSec;
   }
   return {
     finalLevel: samples.length ? samples[samples.length - 1].level : 'awake',
     peakScore: peak,
     avgScore: samples.length ? sum / samples.length : 0,
-    levelSecs: acc,
+    levelSecs: secsByLevel,
   };
 }

@@ -14,14 +14,16 @@ export const TRUTH_KEY_TO_ZH = {
   unlabeled: '未标注',
 };
 
+/** 兼容中英文等级值，认不出来就按 awake 算 */
 export function parseLevelCell(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return 'awake';
-  if (LEVEL_ZH_TO_KEY[s]) return LEVEL_ZH_TO_KEY[s];
-  return LEVEL_KEY_TO_ZH[s] ? s : 'awake';
+  const txt = String(raw || '').trim();
+  if (!txt) return 'awake';
+  if (LEVEL_ZH_TO_KEY[txt]) return LEVEL_ZH_TO_KEY[txt];
+  if (LEVEL_KEY_TO_ZH[txt]) return txt;
+  return 'awake';
 }
 
-// 导出用 zh，导入同时认 en 兼容老版本导出的文件
+// 导出写中文列头，读入同时认英文以兼容旧文件
 export const SAMPLE_COLUMNS = [
   { key: 't', en: 't_ms', zh: '时间(毫秒)' },
   { key: 'score', en: 'score', zh: '疲劳指数' },
@@ -69,15 +71,19 @@ export const EVAL_SAMPLE_COLUMNS = [
   { key: 'dataValid', en: 'data_valid', zh: '数据是否有效(1=是)' },
 ];
 
+// 先找中文列头，找不到再回退查旧版英文名
 export function findColumn(header, col) {
-  const idx = header.indexOf(col.zh);
-  return idx >= 0 ? idx : header.indexOf(col.en);
+  const pos = header.indexOf(col.zh);
+  if (pos >= 0) return pos;
+  return header.indexOf(col.en);
 }
 
 /** @returns {Record<string, string>} */
 function flipMap(obj) {
   /** @type {Record<string, string>} */
-  const res = {};
-  for (const [k, v] of Object.entries(obj)) res[v] = k;
-  return res;
+  const inv = {};
+  for (const k of Object.keys(obj)) {
+    inv[obj[k]] = k;
+  }
+  return inv;
 }

@@ -1,36 +1,37 @@
-// 离线重算和参数敏感性扫表
+// 会话离线回放、消融和参数扫描
 
 import { CONFIG, PERCLOS_MU_LO, PERCLOS_MU_HI } from '../config.js';
-import { FusionEngine, INDICATOR_META, advanceTrend, assessUnreliable } from './fusion.js';
+import { FusionEngine, INDICATOR_META, advanceTrend, applyClosureOverride, assessUnreliable } from './fusion.js';
 import { clamp } from '../util/math.js';
 import { SAMPLE_COLUMNS, findColumn, parseLevelCell } from './csv-schema.js';
 
+// 按 RFC 4180 拆单行 CSV，支持双引号包裹和 "" 转义
 function splitCsvLine(line) {
-  const out = [];
-  let buf = '';
-  let inQuote = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQuote) {
+  const cells = [];
+  let cur = '';
+  let quoted = false;
+  for (let idx = 0; idx < line.length; idx++) {
+    const ch = line[idx];
+    if (quoted) {
       if (ch !== '"') {
-        buf += ch;
-      } else if (line[i + 1] === '"') {
-        buf += '"';
-        i++;
+        cur += ch;
+      } else if (line[idx + 1] === '"') {
+        cur += '"';
+        idx++;
       } else {
-        inQuote = false;
+        quoted = false;
       }
     } else if (ch === '"') {
-      inQuote = true;
+      quoted = true;
     } else if (ch === ',') {
-      out.push(buf);
-      buf = '';
+      cells.push(cur);
+      cur = '';
     } else {
-      buf += ch;
+      cur += ch;
     }
   }
-  out.push(buf);
-  return out;
+  cells.push(cur);
+  return cells;
 }
 
 export const SENSITIVITY_PARAMS = {
@@ -40,7 +41,7 @@ export const SENSITIVITY_PARAMS = {
     type: 'plateau',
     desc: '低于该值的 PERCLOS 不产生疲劳贡献。越低越灵敏，过低会把正常眨眼本身的时间开销当作疲劳。',
     current: () => PERCLOS_MU_LO,
-    candidates: [0.02, 0.04, 0.06, 0.08, 0.10, 0.13, 0.16, 0.20],
+    candidates: [0.02, 0.04, 0.06, 0.08, 0.1, 0.13, 0.16, 0.2],
     apply: (v, patch) => (patch.perclosLower = v),
   },
   criticalClosureMs: {
@@ -81,67 +82,66 @@ export const SENSITIVITY_PARAMS = {
   },
 };
 
-// 离线重算：拿录好的采样序列换参数重跑一遍融合打分
+// 拿录下的样本套新参数重跑融合
 export function replaySession(samples, patch = {}) {
   if (!samples || samples.length < 2) {
     return { valid: false, reason: '样本不足，至少需要 2 个采样点' };
   }
 
-  const wts = patch.weights || CONFIG.fusion.weights;
+  const weightMap = patch.weights || CONFIG.fusion.weights;
   const alpha = patch.emaAlpha ?? CONFIG.fusion.emaAlpha;
-  const muLo = patch.perclosLower ?? PERCLOS_MU_LO;
-  const critMs = patch.criticalClosureMs ?? CONFIG.event.criticalClosureMs;
-  const bands = [
+  const perclosLo = patch.perclosLower ?? PERCLOS_MU_LO;
+  const criticalMs = patch.criticalClosureMs ?? CONFIG.event.criticalClosureMs;
+  const tiers = [
     { key: 'awake', min: 0 },
     { key: 'mild', min: patch.mildThreshold ?? CONFIG.fusion.levels[1].min },
     { key: 'moderate', min: patch.moderateThreshold ?? CONFIG.fusion.levels[2].min },
     { key: 'severe', min: patch.severeThreshold ?? CONFIG.fusion.levels[3].min },
   ];
 
-  function pickLevel(s) {
-    for (let i = bands.length - 1; i >= 0; i--) {
-      if (s >= bands[i].min) return bands[i].key;
+  function pickLevel(score) {
+    for (let idx = tiers.length - 1; idx >= 0; idx--) {
+      if (score >= tiers[idx].min) return tiers[idx].key;
     }
     return 'awake';
   }
 
-  const RANK = { awake: 0, mild: 1, moderate: 2, severe: 3 };
-  const durs = { awake: 0, mild: 0, moderate: 0, severe: 0 };
+  const rankMap = { awake: 0, mild: 1, moderate: 2, severe: 3 };
+  const durations = { awake: 0, mild: 0, moderate: 0, severe: 0 };
   const curve = [];
-  const wKeys = Object.keys(wts);
-  const t0 = samples[0].t;
+  const keys = Object.keys(weightMap);
+  const firstT = samples[0].t;
 
-  let smooth = 0;
+  let emaVal = 0;
   let trendEma = 0;
   let prevRaw = 0;
   let peak = 0;
   let sum = 0;
-  let cnt = 0;
-  let alarmCnt = 0;
-  let forcedMs = 0;
-  let badMs = 0;
-  let prevLv = 'awake';
-  let worst = 'awake';
-  let prevT = t0;
+  let validCount = 0;
+  let alarms = 0;
+  let overrideMs = 0;
+  let unreliableMs = 0;
+  let prevLevel = 'awake';
+  let worstLevel = 'awake';
+  let lastT = firstT;
 
-  // CSV 里只有 0/1 标记，连续丢脸/画质差时长靠相邻时间戳拼回来
-  let lostRun = 0;
-  let badRun = 0;
-  let lostAll = 0;
+  // CSV 只存 0/1，连续丢脸和低质时长拿相邻 ts 累加还原
+  let noFaceRun = 0;
+  let lowQualityRun = 0;
+  let noFaceSum = 0;
 
-  for (let i = 0; i < samples.length; i++) {
-    const cur = samples[i];
-    const dt = clamp(cur.t - prevT, 0, 5000);
+  for (const cur of samples) {
+    const dt = clamp(cur.t - lastT, 0, 5000);
     if (cur.facePresent === 0) {
-      lostRun += dt;
-      lostAll += dt;
-      badRun = 0;
+      noFaceRun += dt;
+      noFaceSum += dt;
+      lowQualityRun = 0;
     } else if (cur.dataValid === 0) {
-      badRun += dt;
-      lostRun = 0;
+      lowQualityRun += dt;
+      noFaceRun = 0;
     } else {
-      lostRun = 0;
-      badRun = 0;
+      noFaceRun = 0;
+      lowQualityRun = 0;
     }
 
     const snap = {
@@ -158,186 +158,188 @@ export function replaySession(samples, patch = {}) {
       observedMs: cur.t,
       facePresent: cur.facePresent !== 0,
       dataValid: cur.dataValid !== 0,
-      faceLostMs: lostRun,
-      qualityBadMs: badRun,
-      faceLostRatio: cur.t > t0 ? lostAll / (cur.t - t0) : 0,
+      faceLostMs: noFaceRun,
+      qualityBadMs: lowQualityRun,
+      faceLostRatio: cur.t > firstT ? noFaceSum / (cur.t - firstT) : 0,
     };
 
-    const mus = FusionEngine.memberships(snap, null);
-    if (snap.perclosReady) {
-      mus.perclos = PERCLOS_MU_HI > muLo ? clamp((snap.perclos - muLo) / (PERCLOS_MU_HI - muLo), 0, 1) : 0;
-    } else {
-      mus.perclos = 0;
-    }
+    const membershipMap = FusionEngine.memberships(snap);
+    membershipMap.perclos =
+      snap.perclosReady && PERCLOS_MU_HI > perclosLo
+        ? clamp((snap.perclos - perclosLo) / (PERCLOS_MU_HI - perclosLo), 0, 1)
+        : 0;
 
-    // 消融只扣分子不扣分母，保证权重基数一致
-    let wSum = 0;
-    let acc = 0;
-    for (let j = 0; j < wKeys.length; j++) {
-      const k = wKeys[j];
-      const w = Number(wts[k]) || 0;
-      wSum += w;
+    // 消融时分母不动只扣分子，权重总基数对齐
+    let weightSum = 0;
+    let weightedSum = 0;
+    for (const k of keys) {
+      const weight = Number(weightMap[k]) || 0;
+      weightSum += weight;
       if (patch.ablateKey === k) continue;
-      acc += w * (Number.isFinite(mus[k]) ? mus[k] : 0);
+      weightedSum += weight * (Number.isFinite(membershipMap[k]) ? membershipMap[k] : 0);
     }
-    const raw = wSum > 0 ? (acc / wSum) * 100 : 0;
+    const raw = weightSum > 0 ? (weightedSum / weightSum) * 100 : 0;
 
-    smooth += alpha * (raw - smooth);
-    let score = smooth;
+    emaVal += alpha * (raw - emaVal);
+    let score = emaVal;
 
-    const tr = advanceTrend(trendEma, raw, prevRaw);
-    trendEma = tr.trendEma;
+    const trend = advanceTrend(trendEma, raw, prevRaw);
+    trendEma = trend.trendEma;
     prevRaw = raw;
-    score += tr.boost;
+    score += trend.boost;
 
-    const closeMs = cur.currentClosureMs ?? 0;
-    if (closeMs >= critMs) {
-      score = Math.max(score, 92);
-      if (smooth < 68) smooth = 68;
-    } else if (closeMs >= critMs * 0.6) {
-      score = Math.max(score, 68);
-      if (smooth < 50) smooth = 50;
-    }
-    score = clamp(score, 0, 100);
+    const closeRes = applyClosureOverride(score, emaVal, cur.currentClosureMs ?? 0, criticalMs);
+    score = clamp(closeRes.score, 0, 100);
+    emaVal = closeRes.emaValue;
 
-    const lv = pickLevel(score);
-    prevT = cur.t;
+    const level = pickLevel(score);
+    lastT = cur.t;
     curve.push({ t: cur.t, v: Number(score.toFixed(2)) });
 
-    // 离座和低质段不计入等级时长，口径跟在线一致
+    // 跟在线一样，离座/低质段不进等级时长
     if (assessUnreliable(snap).unreliable) {
-      badMs += dt;
+      unreliableMs += dt;
       continue;
     }
 
-    if (closeMs >= critMs * 0.6) forcedMs += dt;
-    durs[lv] += dt;
-    if (RANK[lv] > RANK[worst]) worst = lv;
-    if (lv !== 'awake' && RANK[lv] > RANK[prevLv]) alarmCnt++;
-    prevLv = lv;
+    if (closeRes.override !== null) overrideMs += dt;
+    durations[level] += dt;
+    if (rankMap[level] > rankMap[worstLevel]) worstLevel = level;
+    if (level !== 'awake' && rankMap[level] > rankMap[prevLevel]) alarms++;
+    prevLevel = level;
 
     if (score > peak) peak = score;
     sum += score;
-    cnt++;
+    validCount++;
   }
 
-  const total = durs.awake + durs.mild + durs.moderate + durs.severe || 1;
+  const total = durations.awake + durations.mild + durations.moderate + durations.severe || 1;
   const ratios = {};
-  for (const lv of Object.keys(durs)) ratios[lv] = durs[lv] / total;
+  Object.keys(durations).forEach((lv) => {
+    ratios[lv] = durations[lv] / total;
+  });
 
   return {
     valid: true,
-    sampleCount: cnt,
-    avgScore: cnt ? sum / cnt : 0,
+    sampleCount: validCount,
+    avgScore: validCount ? sum / validCount : 0,
     peakScore: peak,
-    worstLevel: worst,
-    alarms: alarmCnt,
-    durations: durs,
+    worstLevel,
+    alarms,
+    durations,
     ratios,
-    overrideRatio: forcedMs / total,
-    unreliableMs: badMs,
+    overrideRatio: overrideMs / total,
+    unreliableMs,
     curve,
   };
 }
 
-// 单参数敏感性扫描，找结论稳定的平台区
+// 扫单个参数看结果稳不稳
 export function runSensitivity(samples, paramKey) {
-  const def = SENSITIVITY_PARAMS[paramKey];
-  if (!def) return { error: '未知参数：' + paramKey };
+  const spec = SENSITIVITY_PARAMS[paramKey];
+  if (!spec) return { error: '未知参数：' + paramKey };
   if (!samples || samples.length < 2) return { error: '样本不足，请先完成一次检测（至少数秒）' };
 
-  const curVal = def.current();
-  const vals = [...new Set([...def.candidates, curVal])].sort((a, b) => a - b);
+  // 把当前生效值并进候选网格再去重，确保表格里一定能标出（当前）行
+  const baseVal = spec.current();
+  const grid = [...new Set([...spec.candidates, baseVal])].sort((a, b) => a - b);
   const rows = [];
 
-  vals.forEach((v) => {
-    const tmp = {};
-    def.apply(v, tmp);
-    const res = replaySession(samples, tmp);
+  for (const val of grid) {
+    const cfgPatch = {};
+    spec.apply(val, cfgPatch);
+    const replay = replaySession(samples, cfgPatch);
     rows.push({
-      value: v,
-      isCurrent: Math.abs(v - curVal) < 1e-9,
-      avgScore: res.valid ? res.avgScore : NaN,
-      peakScore: res.valid ? res.peakScore : NaN,
-      worstLevel: res.valid ? res.worstLevel : '--',
-      alarms: res.valid ? res.alarms : 0,
-      ratios: res.valid ? res.ratios : { awake: 0, mild: 0, moderate: 0, severe: 0 },
-      fatigueRatio: res.valid ? 1 - res.ratios.awake : 0,
-      overrideRatio: res.valid ? res.overrideRatio : 0,
+      value: val,
+      isCurrent: Math.abs(val - baseVal) < 1e-9,
+      avgScore: replay.valid ? replay.avgScore : NaN,
+      peakScore: replay.valid ? replay.peakScore : NaN,
+      worstLevel: replay.valid ? replay.worstLevel : '--',
+      alarms: replay.valid ? replay.alarms : 0,
+      ratios: replay.valid ? replay.ratios : { awake: 0, mild: 0, moderate: 0, severe: 0 },
+      fatigueRatio: replay.valid ? 1 - replay.ratios.awake : 0,
+      overrideRatio: replay.valid ? replay.overrideRatio : 0,
     });
-  });
+  }
 
-  const kind = def.type || 'plateau';
+  const mode = spec.type || 'plateau';
   return {
     param: paramKey,
-    label: def.label,
-    unit: def.unit,
-    desc: def.desc,
-    type: kind,
-    current: curVal,
+    label: spec.label,
+    unit: spec.unit,
+    desc: spec.desc,
+    type: mode,
+    current: baseVal,
     rows,
-    plateau: kind === 'plateau' ? pickPlateau(rows) : null,
+    plateau: mode === 'plateau' ? pickPlateau(rows) : null,
     slope: calcSlope(rows),
   };
 }
 
-// 消融实验：逐项去掉单个特征权重，看对均分和峰值的影响
+// 轮流置零单个特征权重，对比均分和峰值变化
 export function runAblation(samples) {
   if (!samples || samples.length < 2) return { error: '样本不足，请先完成一次检测' };
-  const base = replaySession(samples, {});
+  const baseline = replaySession(samples, {});
+  const keys = Object.keys(CONFIG.fusion.weights);
   const rows = [];
 
-  for (const k of Object.keys(CONFIG.fusion.weights)) {
-    const res = replaySession(samples, { ablateKey: k });
-    const fRatio = 1 - res.ratios.awake;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const ablated = replaySession(samples, { ablateKey: k });
+    const fatigueRatio = 1 - ablated.ratios.awake;
     rows.push({
       key: k,
       label: INDICATOR_META[k] ? INDICATOR_META[k].label : k,
       weight: CONFIG.fusion.weights[k],
-      avgScore: res.avgScore,
-      peakScore: res.peakScore,
-      worstLevel: res.worstLevel,
-      alarms: res.alarms,
-      deltaAvg: res.avgScore - base.avgScore,
-      deltaPeak: res.peakScore - base.peakScore,
-      fatigueRatio: fRatio,
-      deltaFatigueRatio: fRatio - (1 - base.ratios.awake),
+      avgScore: ablated.avgScore,
+      peakScore: ablated.peakScore,
+      worstLevel: ablated.worstLevel,
+      alarms: ablated.alarms,
+      deltaAvg: ablated.avgScore - baseline.avgScore,
+      deltaPeak: ablated.peakScore - baseline.peakScore,
+      fatigueRatio,
+      deltaFatigueRatio: fatigueRatio - (1 - baseline.ratios.awake),
     });
   }
+  // 按均分降幅从负到零排，排最前的就是对本次会话影响最大的特征
   rows.sort((a, b) => a.deltaAvg - b.deltaAvg);
-  return { base, rows };
+  return { base: baseline, rows };
 }
 
+/**
+ * 解析会话导出的 CSV 文本
+ * 同时兼容中英文列头，开头有 UTF-8 BOM 会自动剥掉
+ */
 export function parseSessionCsv(text) {
   if (!text) return { error: 'CSV 内容为空' };
-  const lines = text
+  const rawLines = text
     .replace(/^\ufeff/, '')
     .split(/\r?\n/)
     .filter((l) => l.trim().length);
-  if (lines.length < 2) return { error: 'CSV 至少需要表头与一行数据' };
+  if (rawLines.length < 2) return { error: 'CSV 至少需要表头与一行数据' };
 
-  const header = splitCsvLine(lines[0]).map((h) => h.trim());
+  const headers = splitCsvLine(rawLines[0]).map((h) => h.trim());
   function findCol(key) {
     const def = SAMPLE_COLUMNS.find((c) => c.key === key);
-    return def ? findColumn(header, def) : -1;
+    return def ? findColumn(headers, def) : -1;
   }
 
-  const tCol = findCol('t');
-  if (tCol < 0) {
+  const timeIdx = findCol('t');
+  if (timeIdx < 0) {
     return { error: '找不到时间列（时间(毫秒) / t_ms），这个文件可能不是本系统导出的会话数据' };
   }
 
-  // 导出防公式注入可能带了前导单引号
-  const getNum = (cols, i) => {
+  // 防公式注入导出的单元格可能带前导 '
+  const readNum = (cols, i) => {
     if (i < 0 || i >= cols.length) return null;
     const raw = String(cols[i]).replace(/^'/, '').trim();
     if (raw === '') return null;
-    const v = Number(raw);
-    return Number.isFinite(v) ? v : null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
   };
 
-  const col = {
-    t: tCol,
+  const idxMap = {
+    t: timeIdx,
     score: findCol('score'),
     raw: findCol('raw'),
     perclos: findCol('perclos'),
@@ -358,71 +360,73 @@ export function parseSessionCsv(text) {
     facePresent: findCol('facePresent'),
     dataValid: findCol('dataValid'),
   };
-  const lvCol = findCol('level');
+  const levelIdx = findCol('level');
 
-  const out = [];
-  let skip = 0;
-  for (let i = 1; i < lines.length; i++) {
-    const parts = splitCsvLine(lines[i]);
-    const t = getNum(parts, col.t);
+  // CSV 导出的单元格可能只保留部分列，缺列时用安全默认值补齐
+  const rows = [];
+  let dropped = 0;
+  for (let i = 1; i < rawLines.length; i++) {
+    const cells = splitCsvLine(rawLines[i]);
+    const t = readNum(cells, idxMap.t);
     if (t === null) {
-      skip++;
+      dropped++;
       continue;
     }
-    out.push({
+    rows.push({
       t,
-      score: getNum(parts, col.score) ?? 0,
-      raw: getNum(parts, col.raw) ?? 0,
-      level: lvCol >= 0 ? parseLevelCell(parts[lvCol]) : 'awake',
-      perclos: getNum(parts, col.perclos) ?? 0,
-      perclosReady: col.perclosReady >= 0 ? getNum(parts, col.perclosReady) !== 0 : true,
-      closure: getNum(parts, col.closure) ?? 0,
-      maxClosureMs: getNum(parts, col.maxClosureMs) ?? 0,
-      currentClosureMs: getNum(parts, col.currentClosureMs) ?? 0,
-      blinkRate: getNum(parts, col.blinkRate) ?? 0,
-      avgBlinkMs: getNum(parts, col.avgBlinkMs),
-      yawnRate: getNum(parts, col.yawnRate) ?? 0,
-      nodRate: getNum(parts, col.nodRate) ?? 0,
-      headDevRatio: getNum(parts, col.headDevRatio) ?? 0,
-      ear: getNum(parts, col.ear),
-      mar: getNum(parts, col.mar),
-      pitch: getNum(parts, col.pitch),
-      yaw: getNum(parts, col.yaw),
-      roll: getNum(parts, col.roll),
-      facePresent: getNum(parts, col.facePresent) ?? 1,
-      dataValid: getNum(parts, col.dataValid) ?? 1,
+      score: readNum(cells, idxMap.score) ?? 0,
+      raw: readNum(cells, idxMap.raw) ?? 0,
+      level: levelIdx >= 0 ? parseLevelCell(cells[levelIdx]) : 'awake',
+      perclos: readNum(cells, idxMap.perclos) ?? 0,
+      perclosReady: idxMap.perclosReady >= 0 ? readNum(cells, idxMap.perclosReady) !== 0 : true,
+      closure: readNum(cells, idxMap.closure) ?? 0,
+      maxClosureMs: readNum(cells, idxMap.maxClosureMs) ?? 0,
+      currentClosureMs: readNum(cells, idxMap.currentClosureMs) ?? 0,
+      blinkRate: readNum(cells, idxMap.blinkRate) ?? 0,
+      avgBlinkMs: readNum(cells, idxMap.avgBlinkMs),
+      yawnRate: readNum(cells, idxMap.yawnRate) ?? 0,
+      nodRate: readNum(cells, idxMap.nodRate) ?? 0,
+      headDevRatio: readNum(cells, idxMap.headDevRatio) ?? 0,
+      ear: readNum(cells, idxMap.ear),
+      mar: readNum(cells, idxMap.mar),
+      pitch: readNum(cells, idxMap.pitch),
+      yaw: readNum(cells, idxMap.yaw),
+      roll: readNum(cells, idxMap.roll),
+      facePresent: readNum(cells, idxMap.facePresent) ?? 1,
+      dataValid: readNum(cells, idxMap.dataValid) ?? 1,
     });
   }
 
-  if (!out.length) return { error: '未解析到有效数据行' };
-  return { samples: out, skipped: skip, columns: header.length };
+  if (!rows.length) return { error: '未解析到有效数据行' };
+  return { samples: rows, skipped: dropped, columns: headers.length };
 }
 
+// 按首尾两端估算整体变化斜率（百分点 / 单位参数）
 function calcSlope(rows) {
   if (rows.length < 2) return 0;
-  const a = rows[0];
-  const b = rows[rows.length - 1];
-  const dx = b.value - a.value;
-  if (Math.abs(dx) < 1e-9) return 0;
-  return ((b.fatigueRatio - a.fatigueRatio) * 100) / dx;
+  const head = rows[0];
+  const tail = rows[rows.length - 1];
+  const span = tail.value - head.value;
+  if (Math.abs(span) < 1e-9) return 0;
+  return ((tail.fatigueRatio - head.fatigueRatio) * 100) / span;
 }
 
-// 相邻两点疲劳占比变动不超过 4% 视为稳定平台，取最长一段
+// 相邻点疲劳占比差 <=4% 算同一段平台，挑最长的
 function pickPlateau(rows) {
-  const segs = [];
-  let lo = 0;
+  const runs = [];
+  let start = 0;
   for (let i = 1; i < rows.length; i++) {
     if (Math.abs(rows[i].fatigueRatio - rows[i - 1].fatigueRatio) > 0.04) {
-      if (i - lo >= 2) segs.push([lo, i - 1]);
-      lo = i;
+      if (i - start >= 2) runs.push([start, i - 1]);
+      start = i;
     }
   }
-  if (rows.length - lo >= 2) segs.push([lo, rows.length - 1]);
-  if (!segs.length) return null;
+  if (rows.length - start >= 2) runs.push([start, rows.length - 1]);
+  if (!runs.length) return null;
 
-  let best = segs[0];
-  for (let i = 1; i < segs.length; i++) {
-    if (segs[i][1] - segs[i][0] > best[1] - best[0]) best = segs[i];
+  let top = runs[0];
+  for (const seg of runs) {
+    if (seg[1] - seg[0] > top[1] - top[0]) top = seg;
   }
-  return { from: rows[best[0]].value, to: rows[best[1]].value, count: best[1] - best[0] + 1 };
+  return { from: rows[top[0]].value, to: rows[top[1]].value, count: top[1] - top[0] + 1 };
 }
