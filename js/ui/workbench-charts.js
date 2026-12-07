@@ -1,0 +1,76 @@
+import { $, throttle, cssVar } from '../util/dom.js';
+import { CONFIG } from '../config.js';
+import { LineChart, levelBands, levelRefLines } from './chart.js';
+
+export class WorkbenchCharts {
+  constructor({ onResize }) {
+    const winMs = CONFIG.window.waveSec * 1000;
+
+    this.score = new LineChart($('#chartScore'), {
+      yMin: 0,
+      yMax: 100,
+      windowMs: winMs,
+      yTicks: 4,
+      bands: levelBands(),
+      series: [
+        { key: 'raw', color: cssVar('--text-quaternary', '#aeaeb2'), width: 1.2, dash: [3, 3] },
+        { key: 'score', color: cssVar('--chart-score', '#3e6ae1'), width: 2.2, fill: 'rgba(62,106,225,0.20)' },
+      ],
+      refLines: levelRefLines(),
+    });
+
+    this.eye = new LineChart($('#chartEye'), {
+      yMin: 0,
+      yMax: 0.95,
+      windowMs: winMs,
+      yTicks: 4,
+      series: [
+        { key: 'ear', color: cssVar('--chart-ear', '#0071e3'), width: 2, fill: 'rgba(0,113,227,0.16)' },
+        { key: 'mar', color: cssVar('--chart-mar', '#9a4bd6'), width: 1.8 },
+      ],
+      refLines: [],
+    });
+
+    window.addEventListener('resize', throttle(onResize, 140));
+  }
+
+  setWindowMs(ms) {
+    this.score.opts.windowMs = ms;
+    this.eye.opts.windowMs = ms;
+  }
+  resizeAll() {
+    this.score.resize();
+    this.eye.resize();
+  }
+
+  refreshColors() {
+    const sc = this.score.opts.series;
+    const ey = this.eye.opts.series;
+    sc[0].color = cssVar('--text-quaternary', '#aeaeb2');
+    sc[1].color = cssVar('--chart-score', '#3e6ae1');
+    ey[0].color = cssVar('--chart-ear', '#3e6ae1');
+    ey[1].color = cssVar('--chart-mar', '#9a4bd6');
+    this.score.opts.bands = levelBands();
+    this.score.opts.refLines = levelRefLines();
+  }
+
+  draw(waves, calib, now) {
+    this.score.render({ score: waves.score, raw: waves.raw }, now);
+    if (calib) {
+      this.eye.opts.refLines = [
+        {
+          y: calib.earCloseThresh,
+          color: cssVar('--danger', '#e02b2b'),
+          label: `闭眼阈值 ${calib.earCloseThresh.toFixed(3)}`,
+        },
+        {
+          y: calib.marOpenThresh,
+          color: cssVar('--chart-mar', '#9a4bd6'),
+          label: `张口阈值 ${calib.marOpenThresh.toFixed(2)}`,
+          dash: [2, 3],
+        },
+      ];
+    }
+    this.eye.render({ ear: waves.ear, mar: waves.mar }, now);
+  }
+}
