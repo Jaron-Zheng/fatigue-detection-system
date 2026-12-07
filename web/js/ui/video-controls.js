@@ -3,61 +3,60 @@ import { CONFIG } from '../config.js';
 import { toast, toastWarn } from './toast.js';
 
 export function bindVideoControls(app) {
-  $('#btnMesh').addEventListener('click', () => {
-    const on = !CONFIG.render.showMesh;
-    CONFIG.render.showMesh = on;
-    CONFIG.render.showContours = on;
-    CONFIG.render.showIris = on;
-    setPressed($('#btnMesh'), on);
-    $('#swMesh').checked = on;
-    if (!on) app.overlay.clear();
+  const meshBtn = $('#btnMesh');
+  meshBtn.addEventListener('click', () => {
+    const next = !CONFIG.render.showMesh;
+    CONFIG.render.showMesh = next;
+    CONFIG.render.showContours = next;
+    CONFIG.render.showIris = next;
+    setPressed(meshBtn, next);
+    $('#swMesh').checked = next;
+    if (!next) app.overlay.clear();
   });
 
-  $('#btnMirror').addEventListener('click', () => {
-    const on = !CONFIG.render.mirror;
-    CONFIG.render.mirror = on;
-    toggleClass(app.video, 'mirrored', on);
-    setPressed($('#btnMirror'), on);
-    $('#swMirror').checked = on;
+  const mirrorBtn = $('#btnMirror');
+  mirrorBtn.addEventListener('click', () => {
+    const next = !CONFIG.render.mirror;
+    CONFIG.render.mirror = next;
+    toggleClass(app.video, 'mirrored', next);
+    setPressed(mirrorBtn, next);
+    $('#swMirror').checked = next;
   });
 
-  $('#btnHud').addEventListener('click', () => {
-    const show = !CONFIG.render.showMetricsHud;
-    CONFIG.render.showMetricsHud = show;
-    $('#hud').style.opacity = show ? '1' : '0';
-    setPressed($('#btnHud'), show);
+  const hudBtn = $('#btnHud');
+  hudBtn.addEventListener('click', () => {
+    const vis = !CONFIG.render.showMetricsHud;
+    CONFIG.render.showMetricsHud = vis;
+    $('#hud').style.opacity = vis ? '1' : '0';
+    setPressed(hudBtn, vis);
   });
 
   $('#btnFullscreen').addEventListener('click', () => doFullscreen(app));
 
   $('#btnMute').addEventListener('click', () => {
-    const muted = !app.alarm.muted;
-    app.alarm.setMuted(muted);
+    const isMuted = !app.alarm.muted;
+    app.alarm.setMuted(isMuted);
     syncMute(app);
-    if (muted) {
-      toast('已静音', '视觉报警仍然有效', 'info', 2000);
-    } else {
-      toast('已恢复声音', '', 'info', 2000);
-    }
+    toast(isMuted ? '已静音' : '已恢复声音', isMuted ? '视觉报警仍然有效' : '', 'info', 2000);
   });
 
   syncMute(app);
 }
 
-function setPressed(el, on) {
-  toggleClass(el, 'is-on', on);
-  el.setAttribute('aria-pressed', String(on));
+function setPressed(btn, active) {
+  toggleClass(btn, 'is-on', active);
+  btn.setAttribute('aria-pressed', String(active));
 }
 
 function syncMute(app) {
-  const muted = app.alarm.muted;
-  const btn = $('#btnMute');
-  $('#muteIcon').setAttribute('href', muted ? '#i-mute' : '#i-sound');
-  toggleClass(btn, 'is-off', muted);
-  btn.setAttribute('aria-pressed', String(muted));
-  const tip = muted ? '报警声音：已关闭，点击开启' : '报警声音：开启，点击关闭';
-  btn.setAttribute('title', tip);
-  btn.setAttribute('aria-label', tip);
+  const isMuted = app.alarm.muted;
+  const muteBtn = $('#btnMute');
+  $('#muteIcon').setAttribute('href', isMuted ? '#i-mute' : '#i-sound');
+  toggleClass(muteBtn, 'is-off', isMuted);
+  muteBtn.setAttribute('aria-pressed', String(isMuted));
+  const label = isMuted ? '报警声音：已关闭，点击开启' : '报警声音：开启，点击关闭';
+  muteBtn.setAttribute('title', label);
+  muteBtn.setAttribute('aria-label', label);
 }
 
 async function doFullscreen(app) {
@@ -67,10 +66,11 @@ async function doFullscreen(app) {
     } else {
       await $('#stage').requestFullscreen();
     }
-  } catch (e) {
-    toastWarn('全屏切换失败', String((e && e.message) || e));
+  } catch (err) {
+    const msg = err && err.message ? err.message : err;
+    toastWarn('全屏切换失败', String(msg));
     return;
   }
-  // 进出全屏容器尺寸会抖一下，缓一拍再重绘
+  // 切全屏后容器宽高要晃一下才稳，稍等 120ms 再重画
   setTimeout(() => app.presenter.redrawAfterResize(), 120);
 }

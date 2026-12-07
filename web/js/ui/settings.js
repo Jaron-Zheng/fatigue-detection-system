@@ -1,3 +1,4 @@
+// 右侧设置抽屉：报警开关、摄像头切换、演示模式与专业参数滑块
 import { CONFIG, saveUserConfig, resetConfig } from '../config.js';
 import { el, clear, $ } from '../util/dom.js';
 import { INDICATOR_META } from '../core/fusion.js';
@@ -36,40 +37,40 @@ export class SettingsPanel {
   }
 
   _build() {
-    const box = $('#weightSliders');
-    clear(box);
+    const wrap = $('#weightSliders');
+    clear(wrap);
     this.weightInputs = {};
 
-    Object.keys(CONFIG.fusion.weights).forEach((k) => {
-      const info = INDICATOR_META[k];
-      const v0 = CONFIG.fusion.weights[k];
-      const valEl = el('span.slider-value', { text: v0.toFixed(2) });
-      const inp = el('input.slider', {
+    for (const key of Object.keys(CONFIG.fusion.weights)) {
+      const meta = INDICATOR_META[key];
+      const initVal = CONFIG.fusion.weights[key];
+      const numEl = el('span.slider-value', { text: initVal.toFixed(2) });
+      const range = el('input.slider', {
         type: 'range',
         min: '0',
         max: '0.6',
         step: '0.01',
-        value: String(v0),
-        'aria-label': `${info.label} 权重`,
+        value: String(initVal),
+        'aria-label': `${meta.label} 权重`,
       });
-      syncTrack(inp);
+      syncTrack(range);
 
-      inp.addEventListener('input', () => {
-        const v = Number(inp.value);
-        CONFIG.fusion.weights[k] = v;
-        valEl.textContent = v.toFixed(2);
-        syncTrack(inp);
+      range.addEventListener('input', () => {
+        const num = Number(range.value);
+        CONFIG.fusion.weights[key] = num;
+        numEl.textContent = num.toFixed(2);
+        syncTrack(range);
         this._updateSum();
       });
 
-      box.appendChild(
-        el('div.slider-row', { title: info.desc }, [el('span.slider-label', { text: info.label }), valEl, inp])
+      wrap.appendChild(
+        el('div.slider-row', { title: meta.desc }, [el('span.slider-label', { text: meta.label }), numEl, range])
       );
-      this.weightInputs[k] = { input: inp, valueEl: valEl };
-    });
+      this.weightInputs[key] = { input: range, valueEl: numEl };
+    }
 
     this.weightSumEl = el('div.t-caption', { style: { marginTop: '4px' } });
-    box.appendChild(this.weightSumEl);
+    wrap.appendChild(this.weightSumEl);
     this._updateSum();
 
     this.thresholdInputs = this._makeSliders($('#thresholdSliders'), thresholdDefs);
@@ -86,42 +87,40 @@ export class SettingsPanel {
     if (this.swSimulate) this.swSimulate.checked = false;
     simOn = false;
 
-    const btns = $('#segDelegate').querySelectorAll('button');
-    for (let i = 0; i < btns.length; i++) {
-      btns[i].setAttribute('aria-selected', String(btns[i].dataset.v === CONFIG.capture.delegate));
+    const segList = $('#segDelegate').querySelectorAll('button');
+    for (const btn of segList) {
+      btn.setAttribute('aria-selected', String(btn.dataset.v === CONFIG.capture.delegate));
     }
   }
 
   setCameras(devices, currentId) {
-    // 代码直接改 .checked 不走 change，顺手对齐一下
+    // 外部改 .checked 不会触发 change 事件，这里同步一遍
     if (this.swSimulate) simOn = this.swSimulate.checked;
     clear(this.selCamera);
 
     if (!devices.length) {
-      const msg = simOn ? '演示模式下不使用摄像头' : '未检测到摄像头，请检查连接与权限';
-      this.selCamera.appendChild(el('option', { value: '', text: msg }));
+      const tip = simOn ? '演示模式下不使用摄像头' : '未检测到摄像头，请检查连接与权限';
+      this.selCamera.appendChild(el('option', { value: '', text: tip }));
       return;
     }
 
-    devices.forEach((cam, idx) => {
-      this.selCamera.appendChild(
-        el('option', { value: cam.deviceId, text: cam.label || `摄像头 ${idx + 1}` })
-      );
-    });
+    for (let i = 0; i < devices.length; i++) {
+      const dev = devices[i];
+      this.selCamera.appendChild(el('option', { value: dev.deviceId, text: dev.label || `摄像头 ${i + 1}` }));
+    }
     if (currentId) this.selCamera.value = currentId;
   }
 
+  // 开抽屉前记下焦点在哪，关的时候还回去
   show() {
     this._lastFocus = document.activeElement;
     this.open = true;
-    this.sheet.classList.add('open');
-    this.sheet.classList.add('was-open');
-    this.backdrop.classList.add('open');
-    this.backdrop.classList.add('was-open');
+    this.sheet.classList.add('open', 'was-open');
+    this.backdrop.classList.add('open', 'was-open');
     this.sheet.setAttribute('aria-hidden', 'false');
 
-    const first = this.sheet.querySelector('button, input, select');
-    if (first) first.focus();
+    const focusEl = this.sheet.querySelector('button, input, select');
+    if (focusEl) focusEl.focus();
   }
 
   hide() {
@@ -132,49 +131,49 @@ export class SettingsPanel {
     if (this._lastFocus && this._lastFocus.focus) this._lastFocus.focus();
   }
 
-  _makeSliders(box, items, cb) {
-    clear(box);
-    const map = {};
+  _makeSliders(wrap, items, cb) {
+    clear(wrap);
+    const res = {};
 
-    for (const item of items) {
-      const [path, label, lo, hi, step, unit] = item;
-      const cur = getByPath(CONFIG, path);
+    for (let i = 0; i < items.length; i++) {
+      const [path, label, minV, maxV, step, unit] = items[i];
+      const raw = getByPath(CONFIG, path);
       const digits = step < 1 ? 2 : 0;
-      const valEl = el('span.slider-value', { text: `${Number(cur).toFixed(digits)}${unit}` });
-      const inp = el('input.slider', {
+      const numEl = el('span.slider-value', { text: `${Number(raw).toFixed(digits)}${unit}` });
+      const range = el('input.slider', {
         type: 'range',
-        min: String(lo),
-        max: String(hi),
+        min: String(minV),
+        max: String(maxV),
         step: String(step),
-        value: String(cur),
+        value: String(raw),
         'aria-label': label,
       });
-      syncTrack(inp);
+      syncTrack(range);
 
-      inp.addEventListener('input', () => {
-        const v = Number(inp.value);
-        setByPath(CONFIG, path, v);
-        valEl.textContent = `${v.toFixed(digits)}${unit}`;
-        syncTrack(inp);
+      range.addEventListener('input', () => {
+        const num = Number(range.value);
+        setByPath(CONFIG, path, num);
+        numEl.textContent = `${num.toFixed(digits)}${unit}`;
+        syncTrack(range);
         if (cb) cb();
       });
 
-      box.appendChild(el('div.slider-row', {}, [el('span.slider-label', { text: label }), valEl, inp]));
-      map[path] = { input: inp, valueEl: valEl, unit, digits };
+      wrap.appendChild(el('div.slider-row', {}, [el('span.slider-label', { text: label }), numEl, range]));
+      res[path] = { input: range, valueEl: numEl, unit, digits };
     }
 
-    return map;
+    return res;
   }
 
   _updateSum() {
-    const vals = Object.values(CONFIG.fusion.weights);
-    let sum = 0;
-    for (let i = 0; i < vals.length; i++) sum += vals[i];
-    this.weightSumEl.textContent = `权重合计 ${sum.toFixed(2)}，计算时会自动归一化（各项 ÷ 合计）。`;
+    const arr = Object.values(CONFIG.fusion.weights);
+    let total = 0;
+    for (const v of arr) total += v;
+    this.weightSumEl.textContent = `权重合计 ${total.toFixed(2)}，计算时会自动归一化（各项 ÷ 合计）。`;
   }
 
   _bindEvents() {
-    const hooks = this.hooks;
+    const cb = this.hooks;
 
     $('#btnSettings').addEventListener('click', () => this.show());
     $('#btnCloseSheet').addEventListener('click', () => this.hide());
@@ -189,80 +188,82 @@ export class SettingsPanel {
       }
       if (e.key !== 'Tab') return;
 
-      const sel =
+      // 抽屉打开时把 Tab 焦点圈在内部，免得切到背后的遮罩页面上
+      const focusSel =
         'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
-      const arr = Array.from(this.sheet.querySelectorAll(sel)).filter(
+      const nodes = Array.from(this.sheet.querySelectorAll(focusSel)).filter(
         (n) => !n.hidden && n.getClientRects().length > 0
       );
-      if (!arr.length) return;
+      if (!nodes.length) return;
 
-      const first = arr[0];
-      const last = arr[arr.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      const head = nodes[0];
+      const tail = nodes[nodes.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && active === head) {
         e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
+        tail.focus();
+      } else if (!e.shiftKey && active === tail) {
         e.preventDefault();
-        first.focus();
+        head.focus();
       }
     };
     document.addEventListener('keydown', this._onKey);
 
-    const swAlarm = $('#swAlarm');
-    swAlarm.checked = CONFIG.alarm.enabled;
-    swAlarm.addEventListener('change', () => {
-      CONFIG.alarm.enabled = swAlarm.checked;
+    const alarmEl = $('#swAlarm');
+    alarmEl.checked = CONFIG.alarm.enabled;
+    alarmEl.addEventListener('change', () => {
+      CONFIG.alarm.enabled = alarmEl.checked;
     });
 
-    const swSpeech = $('#swSpeech');
-    swSpeech.checked = CONFIG.alarm.speechEnabled;
-    swSpeech.addEventListener('change', () => {
-      CONFIG.alarm.speechEnabled = swSpeech.checked;
+    const speechEl = $('#swSpeech');
+    speechEl.checked = CONFIG.alarm.speechEnabled;
+    speechEl.addEventListener('change', () => {
+      CONFIG.alarm.speechEnabled = speechEl.checked;
     });
 
     this.btnTestAlarm = $('#btnTestAlarm');
     this.btnTestAlarm.setAttribute('aria-expanded', 'false');
     this.btnTestAlarm.addEventListener('click', () => this._toggleTestMenu());
 
-    const swMesh = $('#swMesh');
-    swMesh.checked = CONFIG.render.showMesh;
-    swMesh.addEventListener('change', () => {
-      const on = swMesh.checked;
-      CONFIG.render.showMesh = on;
-      CONFIG.render.showContours = on;
-      CONFIG.render.showIris = on;
-      if (hooks.onRenderChange) hooks.onRenderChange();
+    const meshEl = $('#swMesh');
+    meshEl.checked = CONFIG.render.showMesh;
+    meshEl.addEventListener('change', () => {
+      const checked = meshEl.checked;
+      CONFIG.render.showMesh = checked;
+      CONFIG.render.showContours = checked;
+      CONFIG.render.showIris = checked;
+      if (cb.onRenderChange) cb.onRenderChange();
     });
 
-    const swMirror = $('#swMirror');
-    swMirror.checked = CONFIG.render.mirror;
-    swMirror.addEventListener('change', () => {
-      CONFIG.render.mirror = swMirror.checked;
-      if (hooks.onRenderChange) hooks.onRenderChange();
+    const mirrorEl = $('#swMirror');
+    mirrorEl.checked = CONFIG.render.mirror;
+    mirrorEl.addEventListener('change', () => {
+      CONFIG.render.mirror = mirrorEl.checked;
+      if (cb.onRenderChange) cb.onRenderChange();
     });
 
     this.selCamera = $('#selCamera');
     this.selCamera.addEventListener('change', () => {
-      if (hooks.onCameraChange) hooks.onCameraChange(this.selCamera.value);
+      if (cb.onCameraChange) cb.onCameraChange(this.selCamera.value);
     });
 
-    const segBtns = $('#segDelegate').querySelectorAll('button');
-    segBtns.forEach((btn) => {
+    const delegateBtns = $('#segDelegate').querySelectorAll('button');
+    for (const btn of delegateBtns) {
       btn.setAttribute('aria-selected', String(btn.dataset.v === CONFIG.capture.delegate));
       btn.addEventListener('click', () => {
-        for (const b of segBtns) b.setAttribute('aria-selected', 'false');
+        delegateBtns.forEach((item) => item.setAttribute('aria-selected', 'false'));
         btn.setAttribute('aria-selected', 'true');
         CONFIG.capture.delegate = btn.dataset.v;
-        if (hooks.onDelegateChange) hooks.onDelegateChange(btn.dataset.v);
+        if (cb.onDelegateChange) cb.onDelegateChange(btn.dataset.v);
       });
-    });
+    }
 
-    const swSim = $('#swSimulate');
-    swSim.addEventListener('change', () => {
-      simOn = swSim.checked;
-      if (hooks.onSimulateChange) hooks.onSimulateChange(swSim.checked);
+    const simEl = $('#swSimulate');
+    simEl.addEventListener('change', () => {
+      simOn = simEl.checked;
+      if (cb.onSimulateChange) cb.onSimulateChange(simEl.checked);
     });
-    this.swSimulate = swSim;
+    this.swSimulate = simEl;
 
     $('#btnSaveCfg').addEventListener('click', () => {
       saveUserConfig();
@@ -274,49 +275,53 @@ export class SettingsPanel {
       resetConfig();
       this._build();
       this._syncSwitches();
-      if (hooks.onWindowChange) hooks.onWindowChange();
-      if (hooks.onRenderChange) hooks.onRenderChange();
+      if (cb.onWindowChange) cb.onWindowChange();
+      if (cb.onRenderChange) cb.onRenderChange();
       toastOk('已恢复默认参数');
     });
   }
 
+  // 弹出轻/中/重三级试听菜单，5 秒没点就自己收起
   _toggleTestMenu() {
     if (this._testMenu) {
       this._hideTestMenu();
       return;
     }
 
-    const btn = this.btnTestAlarm;
-    if (!btn.parentElement.classList.contains('js-alarm-test-group')) {
-      const wrap = el('span.js-alarm-test-group', {
+    const trigger = this.btnTestAlarm;
+    if (!trigger.parentElement.classList.contains('js-alarm-test-group')) {
+      const grp = el('span.js-alarm-test-group', {
         style: { display: 'inline-flex', alignItems: 'center', gap: '6px' },
       });
-      btn.after(wrap);
-      wrap.appendChild(btn);
-      this._testWrap = wrap;
+      trigger.after(grp);
+      grp.appendChild(trigger);
+      this._testWrap = grp;
     }
 
-    const levels = [
+    const defs = [
       ['mild', '轻度'],
       ['moderate', '中度'],
       ['severe', '重度'],
     ];
-    const items = levels.map(([lv, txt]) =>
-      el('button.btn.btn-secondary.btn-sm', {
-        type: 'button',
-        text: txt,
-        'aria-label': `试听${txt}疲劳提醒声`,
-        onclick: () => {
-          this._hideTestMenu();
-          if (this.hooks.onTestAlarm) this.hooks.onTestAlarm(lv);
-        },
-      })
-    );
-    const menu = el('span', { style: { display: 'inline-flex', gap: '4px' } }, items);
+    const btns = [];
+    for (const [lvl, lbl] of defs) {
+      btns.push(
+        el('button.btn.btn-secondary.btn-sm', {
+          type: 'button',
+          text: lbl,
+          'aria-label': `试听${lbl}疲劳提醒声`,
+          onclick: () => {
+            this._hideTestMenu();
+            if (this.hooks.onTestAlarm) this.hooks.onTestAlarm(lvl);
+          },
+        })
+      );
+    }
+    const pop = el('span', { style: { display: 'inline-flex', gap: '4px' } }, btns);
 
-    this._testWrap.appendChild(menu);
-    this._testMenu = menu;
-    btn.setAttribute('aria-expanded', 'true');
+    this._testWrap.appendChild(pop);
+    this._testMenu = pop;
+    trigger.setAttribute('aria-expanded', 'true');
     this._testTimer = setTimeout(() => this._hideTestMenu(), 5000);
   }
 
@@ -331,38 +336,39 @@ export class SettingsPanel {
   }
 
   _bindSwipe() {
-    let x0 = 0;
-    let x1 = 0;
-    let dragging = false;
+    let startX = 0;
+    let curX = 0;
+    let active = false;
 
     const onStart = (e) => {
-      // 滚到顶才允许右滑关，不然和上下滚动打架
-      if (this.sheet.querySelector('.sheet-body').scrollTop > 0) return;
-      dragging = true;
-      x0 = e.touches[0].clientX;
-      x1 = x0;
+      // 只有内容滚到最上面才接管右滑关闭，免得跟纵向滚动冲突
+      const body = this.sheet.querySelector('.sheet-body');
+      if (body.scrollTop > 0) return;
+      active = true;
+      startX = e.touches[0].clientX;
+      curX = startX;
       this.sheet.style.transition = 'none';
     };
 
     const onMove = (e) => {
-      if (!dragging) return;
-      x1 = e.touches[0].clientX;
-      const dx = Math.max(0, x1 - x0);
-      this.sheet.style.transform = `translateX(${dx}px)`;
-      this.backdrop.style.opacity = String(1 - Math.min(1, dx / 200) * 0.5);
+      if (!active) return;
+      curX = e.touches[0].clientX;
+      const delta = Math.max(0, curX - startX);
+      this.sheet.style.transform = `translateX(${delta}px)`;
+      this.backdrop.style.opacity = String(1 - Math.min(1, delta / 200) * 0.5);
     };
 
     const onEnd = () => {
-      if (!dragging) return;
-      dragging = false;
-      const dx = x1 - x0;
+      if (!active) return;
+      active = false;
+      const delta = curX - startX;
       this.sheet.style.transition = '';
       this.backdrop.style.opacity = '';
-      if (dx > 80) {
+      if (delta > 80) {
         this.hide();
-      } else {
-        this.sheet.style.transform = '';
+        return;
       }
+      this.sheet.style.transform = '';
     };
 
     this.sheet.addEventListener('touchstart', onStart, { passive: true });
@@ -371,30 +377,31 @@ export class SettingsPanel {
   }
 }
 
-function syncTrack(inp) {
-  const lo = Number(inp.min);
-  const hi = Number(inp.max);
-  const pct = hi > lo ? ((Number(inp.value) - lo) / (hi - lo)) * 100 : 0;
-  inp.style.setProperty('--pct', `${pct.toFixed(1)}%`);
+// 同步 CSS 变量 --pct，驱动 range 滑轨左侧高亮填充
+function syncTrack(input) {
+  const minV = Number(input.min);
+  const maxV = Number(input.max);
+  const ratio = maxV > minV ? ((Number(input.value) - minV) / (maxV - minV)) * 100 : 0;
+  input.style.setProperty('--pct', `${ratio.toFixed(1)}%`);
 }
 
 function getByPath(obj, path) {
-  const ks = path.split('.');
-  let cur = obj;
-  let i = 0;
-  while (i < ks.length) {
-    if (!cur) return undefined;
-    cur = cur[ks[i++]];
+  const parts = path.split('.');
+  let node = obj;
+  for (const part of parts) {
+    if (!node) return undefined;
+    node = node[part];
   }
-  return cur;
+  return node;
 }
 
 function setByPath(obj, path, val) {
-  const ks = path.split('.');
-  let cur = obj;
-  for (let i = 0; i < ks.length - 1; i++) {
-    if (!cur || typeof cur !== 'object') return;
-    cur = cur[ks[i]];
+  const parts = path.split('.');
+  let node = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!node || typeof node !== 'object') return;
+    node = node[parts[i]];
   }
-  if (cur && typeof cur === 'object') cur[ks[ks.length - 1]] = val;
+  if (!node || typeof node !== 'object') return;
+  node[parts[parts.length - 1]] = val;
 }

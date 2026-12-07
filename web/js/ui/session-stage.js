@@ -1,3 +1,4 @@
+// 视频区中央遮罩层，管启动步骤条、校准进度环以及空闲/暂停/异常提示
 import { $, setText, svgIcon } from '../util/dom.js';
 import { CONFIG } from '../config.js';
 
@@ -36,36 +37,37 @@ export class SessionStage {
   }
 
   showBoot() {
-    this._showPanel(
-      '正在准备视觉引擎',
-      '模型和摄像头均在本机启动，不会上传任何影像数据。',
-      { translucent: true, steps: true }
-    );
+    this._showPanel('正在准备视觉引擎', '模型和摄像头均在本机启动，不会上传任何影像数据。', {
+      translucent: true,
+      steps: true,
+    });
     this._buildSteps(null);
   }
 
   updateBootStep(step, status, detail = '') {
     if (!this.stepsEl || this.stepsEl.hidden) return;
 
-    const rows = this.stepsEl.children;
-    for (let i = 0; i < rows.length; i++) {
-      rows[i].classList.remove('is-active', 'is-done', 'is-failed');
-      const d = rows[i].querySelector('.boot-step-detail');
-      if (d) d.textContent = '';
+    for (const row of this.stepsEl.children) {
+      row.classList.remove('is-active', 'is-done', 'is-failed');
+      const det = row.querySelector('.boot-step-detail');
+      if (det) det.textContent = '';
     }
 
-    let hit = false;
-    for (const s of bootSteps) {
-      const li = this.stepsEl.querySelector(`[data-key="${s.key}"]`);
-      if (!li) continue;
-      if (s.key === step) {
-        hit = true;
-        const cls = status === 'done' ? 'is-done' : status === 'failed' ? 'is-failed' : 'is-active';
-        li.classList.add(cls);
-        const d = li.querySelector('.boot-step-detail');
-        if (d && detail) d.textContent = detail;
-      } else if (!hit) {
-        li.classList.add('is-done');
+    let seen = false;
+    for (let i = 0; i < bootSteps.length; i++) {
+      const cur = bootSteps[i];
+      const row = this.stepsEl.querySelector(`[data-key="${cur.key}"]`);
+      if (!row) continue;
+      if (cur.key === step) {
+        seen = true;
+        let stateCls = 'is-active';
+        if (status === 'done') stateCls = 'is-done';
+        else if (status === 'failed') stateCls = 'is-failed';
+        row.classList.add(stateCls);
+        const det = row.querySelector('.boot-step-detail');
+        if (det && detail) det.textContent = detail;
+      } else if (!seen) {
+        row.classList.add('is-done');
       }
     }
   }
@@ -83,18 +85,14 @@ export class SessionStage {
   }
 
   updateCalibProgress(progress, faceOk) {
-    const rest = 1 - progress;
-    const len = 2 * Math.PI * 52;
-    this.bar.style.strokeDashoffset = String(len * rest);
+    const left = 1 - progress;
+    const circ = 2 * Math.PI * 52;
+    this.bar.style.strokeDashoffset = String(circ * left);
 
-    const sec = Math.max(0, Math.ceil(CONFIG.calibration.durationSec * rest));
-    setText(this.num, String(sec));
-    setText(
-      this.text,
-      faceOk
-        ? calibTip()
-        : '还没看到你的脸，倒计时已暂停。请让面部完整进入画面，光线不要太暗。'
-    );
+    const remSec = Math.max(0, Math.ceil(CONFIG.calibration.durationSec * left));
+    const tip = faceOk ? calibTip() : '还没看到你的脸，倒计时已暂停。请让面部完整进入画面，光线不要太暗。';
+    setText(this.num, String(remSec));
+    setText(this.text, tip);
   }
 
   showCalibrated() {
@@ -110,7 +108,7 @@ export class SessionStage {
   }
 
   showPaused() {
-    this._showPanel('检测已暂停', '按空格键或点「继续」恢复检测。暂停期间不计入统计。');
+    this._showPanel('检测已暂停', '按空格键或点“继续”恢复检测。暂停期间不计入统计。');
   }
 
   showError(message, { onRetry, onSimulate }) {
@@ -129,7 +127,7 @@ export class SessionStage {
     });
   }
 
-  // 校准刚完的那一下短提示别被外头 hide 提前掐掉
+  // 校准完成闪现那 800ms 别让外部 hide 给盖没了
   hide() {
     if (this._flashing) return;
     this.overlay.hidden = true;
@@ -138,66 +136,66 @@ export class SessionStage {
   }
 
   _showPanel(heading, body, opts = {}) {
-    const { ring = false, translucent = false, steps = false } = opts;
+    const showRing = Boolean(opts.ring);
+    const dim = Boolean(opts.translucent);
+    const showSteps = Boolean(opts.steps);
     this._stopFlash();
     this.overlay.hidden = false;
-    this.overlay.classList.toggle('is-translucent', translucent);
-    this.ring.hidden = !ring;
+    this.overlay.classList.toggle('is-translucent', dim);
+    this.ring.hidden = !showRing;
     setText(this.title, heading);
     setText(this.text, body);
     this.actions.innerHTML = '';
-    if (this.stepsEl) this.stepsEl.hidden = !steps;
+    if (this.stepsEl) this.stepsEl.hidden = !showSteps;
   }
 
   _makeBtn(cfg) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = cfg.className;
-    if (cfg.id) btn.id = cfg.id;
-    if (cfg.title) btn.title = cfg.title;
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = cfg.className;
+    if (cfg.id) node.id = cfg.id;
+    if (cfg.title) node.title = cfg.title;
 
-    if (cfg.icon) {
-      btn.appendChild(svgIcon(cfg.icon));
-      btn.appendChild(document.createTextNode(cfg.text));
+    if (!cfg.icon) {
+      node.textContent = cfg.text;
     } else {
-      btn.textContent = cfg.text;
+      node.appendChild(svgIcon(cfg.icon));
+      node.appendChild(document.createTextNode(cfg.text));
     }
 
-    btn.addEventListener('click', cfg.onClick);
-    this.actions.appendChild(btn);
-    return btn;
+    node.addEventListener('click', cfg.onClick);
+    this.actions.appendChild(node);
+    return node;
   }
 
   _buildSteps(curKey) {
     if (!this.stepsEl) return;
     this.stepsEl.innerHTML = '';
 
-    for (let i = 0; i < bootSteps.length; i++) {
-      const s = bootSteps[i];
-      const li = document.createElement('li');
-      li.className = 'boot-step';
-      li.dataset.key = s.key;
-      if (curKey === s.key) li.classList.add('is-active');
+    for (const item of bootSteps) {
+      const row = document.createElement('li');
+      row.className = 'boot-step';
+      row.dataset.key = item.key;
+      if (curKey === item.key) row.classList.add('is-active');
 
-      const dot = document.createElement('span');
-      dot.className = 'boot-step-dot';
-      const lbl = document.createElement('span');
-      lbl.className = 'boot-step-label';
-      lbl.textContent = s.label;
-      const det = document.createElement('span');
-      det.className = 'boot-step-detail';
+      const dotEl = document.createElement('span');
+      dotEl.className = 'boot-step-dot';
+      const txtEl = document.createElement('span');
+      txtEl.className = 'boot-step-label';
+      txtEl.textContent = item.label;
+      const detEl = document.createElement('span');
+      detEl.className = 'boot-step-detail';
 
-      li.append(dot, lbl, det);
-      this.stepsEl.appendChild(li);
+      row.append(dotEl, txtEl, detEl);
+      this.stepsEl.appendChild(row);
     }
   }
 
   _stopFlash() {
     this._flashing = false;
-    if (this._timer) {
-      clearTimeout(this._timer);
-      this._timer = null;
-    }
+    if (!this._timer) return;
+    clearTimeout(this._timer);
+    this._timer = null;
   }
 }
 

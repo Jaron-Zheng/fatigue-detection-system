@@ -19,7 +19,7 @@ const iconMap = {
   session_end: 'i-stop',
 };
 
-const sevMap = {
+const severityMap = {
   microsleep: 'danger',
   critical_closure: 'danger',
   yawn: 'warn',
@@ -70,30 +70,37 @@ export class Timeline {
   add(events) {
     if (!this.host || !events || !events.length) return;
 
-    for (const ev of events) {
-      // 眨眼太密，只记总数不上屏
-      if (ev.type === 'blink' || ev.type === 'yawn_end') {
+    for (let i = 0; i < events.length; i++) {
+      const item = events[i];
+      // 眨眼太频繁，刷列表没意义，只累总数
+      if (item.type === 'blink' || item.type === 'yawn_end') {
         this.total++;
         continue;
       }
 
-      // 同类报警折叠到顶部一行，不然刷屏
-      if (ev.type === 'alarm' && this._mergeAlarm(ev)) {
-        this.total++;
-        if (this.countEl) setText(this.countEl, `${this.total} 条`);
+      // 连续同级报警并到第一条上，省得刷屏；冷却期抑制的重复帧不虚增事件总数
+      if (item.type === 'alarm' && this._mergeAlarm(item)) {
+        if (!item.suppressed) {
+          this.total++;
+          if (this.countEl) setText(this.countEl, `${this.total} 条`);
+        }
         continue;
       }
 
-      this.buffer.unshift(ev);
+      if (item.type === 'alarm' && item.suppressed) {
+        continue;
+      }
+
+      this.buffer.unshift(item);
       this.total++;
       if (this.buffer.length > 120) this.buffer.pop();
 
-      if (this._hitFilter(ev)) {
+      if (this._hitFilter(item)) {
         if (this._empty) {
           clear(this.host);
           this._empty = false;
         }
-        this.host.insertBefore(this._makeRow(ev), this.host.firstChild);
+        this.host.insertBefore(this._makeRow(item), this.host.firstChild);
         while (this.host.children.length > 120) this.host.removeChild(this.host.lastChild);
       }
     }
@@ -102,18 +109,18 @@ export class Timeline {
   }
 
   _mergeAlarm(ev) {
-    const head = this.buffer[0];
-    if (!head || head.type !== 'alarm' || head.alarmLevel !== ev.alarmLevel) return false;
+    const first = this.buffer[0];
+    if (!first || first.type !== 'alarm' || first.alarmLevel !== ev.alarmLevel) return false;
 
-    head._mergeCount = (head._mergeCount || 1) + 1;
-    head._lastTs = ev.ts;
-    head.ts = ev.ts;
-    if (ev.message) head.message = ev.message;
-    if (ev.suppressed) head._hasSuppressed = true;
+    first._mergeCount = (first._mergeCount || 1) + 1;
+    first._lastTs = ev.ts;
+    first.ts = ev.ts;
+    if (ev.message && !ev.suppressed) first.message = ev.message;
+    if (ev.suppressed) first._hasSuppressed = true;
 
-    if (this.host && !this._empty && this._hitFilter(head)) {
-      const top = this.host.firstChild;
-      if (top && top._evRef === head) this._patchRow(top, head);
+    if (this.host && !this._empty && this._hitFilter(first)) {
+      const topNode = this.host.firstChild;
+      if (topNode && topNode._evRef === first) this._patchRow(topNode, first);
     }
     return true;
   }
@@ -126,70 +133,74 @@ export class Timeline {
     if (!this.host) return;
     clear(this.host);
 
-    const arr = this.buffer.filter((x) => this._hitFilter(x));
-    if (!arr.length) {
-      this.host.appendChild(el('div.empty', { text: this.onlyAbnormal ? '暂无异常事件' : '暂无事件' }));
+    const visible = this.buffer.filter((item) => this._hitFilter(item));
+    if (!visible.length) {
+      const emptyTxt = this.onlyAbnormal ? '暂无异常事件' : '暂无事件';
+      this.host.appendChild(el('div.empty', { text: emptyTxt }));
       this._empty = true;
       return;
     }
 
     this._empty = false;
-    arr.forEach((x) => this.host.appendChild(this._makeRow(x)));
+    for (const item of visible) {
+      this.host.appendChild(this._makeRow(item));
+    }
   }
 
   _makeRow(ev) {
-    const txt = this._fmtDetail(ev);
-    const ic = el('div.tl-icon', { 'aria-hidden': 'true' });
-    ic.appendChild(svgUse(iconMap[ev.type] || 'i-activity'));
+    const detail = this._fmtDetail(ev);
+    const iconBox = el('div.tl-icon', { 'aria-hidden': 'true' });
+    iconBox.appendChild(svgUse(iconMap[ev.type] || 'i-activity'));
 
-    const row = el('div.tl-item', { dataset: { level: this._getLevel(ev) } }, [
+    const node = el('div.tl-item', { dataset: { level: this._getLevel(ev) } }, [
       el('div.tl-time', { text: fmtClock(ev.ts, this.t0) }),
-      ic,
+      iconBox,
       el('div.tl-text', {}, [
         el('b', { text: eventLabel(ev.type) }),
-        txt ? el('div.tl-detail', { text: txt }) : null,
+        detail ? el('div.tl-detail', { text: detail }) : null,
       ]),
     ]);
-    // 挂个引用，合并报警时核对顶部 DOM 是不是同一条
-    row._evRef = ev;
-    return row;
+    // 留个原对象引用，折叠报警时比对顶部节点对不对得上
+    node._evRef = ev;
+    return node;
   }
 
   _patchRow(row, ev) {
-    const tEl = row.querySelector('.tl-time');
-    if (tEl) tEl.textContent = fmtClock(ev.ts, this.t0);
+    const timeEl = row.querySelector('.tl-time');
+    if (timeEl) timeEl.textContent = fmtClock(ev.ts, this.t0);
 
-    const txt = this._fmtDetail(ev);
-    const dEl = row.querySelector('.tl-detail');
-    if (txt) {
-      if (dEl) {
-        dEl.textContent = txt;
-      } else {
-        const wrap = row.querySelector('.tl-text');
-        if (wrap) wrap.appendChild(el('div.tl-detail', { text: txt }));
-      }
-    } else if (dEl) {
-      dEl.remove();
+    const detail = this._fmtDetail(ev);
+    const detailEl = row.querySelector('.tl-detail');
+    if (!detail) {
+      if (detailEl) detailEl.remove();
+      return;
+    }
+    if (detailEl) {
+      detailEl.textContent = detail;
+    } else {
+      const txtBox = row.querySelector('.tl-text');
+      if (txtBox) txtBox.appendChild(el('div.tl-detail', { text: detail }));
     }
   }
 
   _getLevel(ev) {
-    if (ev.type === 'alarm') {
-      const m = { mild: 'warn', moderate: 'caution', severe: 'danger' };
-      return m[ev.alarmLevel] || (ev.level === 'danger' ? 'danger' : 'warn');
+    if (ev.type !== 'alarm') {
+      return severityMap[ev.type] || ev.level || 'info';
     }
-    return sevMap[ev.type] || ev.level || 'info';
+    const lvlMap = { mild: 'warn', moderate: 'caution', severe: 'danger' };
+    return lvlMap[ev.alarmLevel] || (ev.level === 'danger' ? 'danger' : 'warn');
   }
 
   _fmtDetail(ev) {
     if (ev.type === 'microsleep') {
-      const th = (CONFIG.event.microsleepMs / 1000).toFixed(1);
-      const sec = ((ev.durationMs || 0) / 1000).toFixed(2);
-      return `长闭眼 ≥${th}s：${sec} 秒`;
+      const minSec = (CONFIG.event.microsleepMs / 1000).toFixed(1);
+      const durSec = ((ev.durationMs || 0) / 1000).toFixed(2);
+      return `长闭眼 ≥${minSec}s：${durSec} 秒`;
     }
     if (ev.message) {
       if (ev._mergeCount && ev._mergeCount > 1) {
-        return `${ev.message} · ×${ev._mergeCount}${ev._hasSuppressed ? '（含冷却期内重复）' : ''}`;
+        const suffix = ev._hasSuppressed ? '（含冷却期内重复）' : '';
+        return `${ev.message} · ×${ev._mergeCount}${suffix}`;
       }
       return ev.message;
     }
@@ -198,8 +209,8 @@ export class Timeline {
 }
 
 function fmtClock(ts, base) {
-  const d = Math.max(0, ts - base);
-  const mm = String(Math.floor(d / 60000)).padStart(2, '0');
-  const ss = String(Math.floor((d % 60000) / 1000)).padStart(2, '0');
-  return `${mm}:${ss}`;
+  const diff = Math.max(0, ts - base);
+  const min = String(Math.floor(diff / 60000)).padStart(2, '0');
+  const sec = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
+  return `${min}:${sec}`;
 }

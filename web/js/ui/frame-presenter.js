@@ -15,91 +15,99 @@ export class FramePresenter {
   }
 
   trackFps(now) {
-    const arr = this.frameTimes;
-    arr.push(now);
-    while (arr.length > 30) arr.shift();
-    if (arr.length > 2) {
-      const dt = arr[arr.length - 1] - arr[0];
-      this.fps = dt > 0 ? ((arr.length - 1) * 1000) / dt : 0;
+    const ts = this.frameTimes;
+    ts.push(now);
+    while (ts.length > 30) ts.shift();
+    if (ts.length > 2) {
+      const span = ts[ts.length - 1] - ts[0];
+      if (span > 0) this.fps = ((ts.length - 1) * 1000) / span;
+      else this.fps = 0;
     }
     return this.fps;
   }
 
   checkFrameRateHealth(now) {
     if (!this.app.isRunning() || this.frameTimes.length < 20) return;
-    const target = Math.max(MIN_CAPTURE_FPS, CONFIG.capture.targetFps);
-    if (this.fps < target * 0.5 && now - this.lowFpsWarnedAt >= 30000) {
-      this.lowFpsWarnedAt = now;
-      toastWarn(
-        '帧率偏低',
-        `当前 ${this.fps.toFixed(1)} FPS（目标 ${target}）。PERCLOS 等时间窗指标精度会下降，建议关闭其他占用 GPU 的程序，或在设置中改用 CPU 委托。`,
-        6500
-      );
-    }
+    const goal = Math.max(MIN_CAPTURE_FPS, CONFIG.capture.targetFps);
+    if (this.fps >= goal * 0.5) return;
+    if (now - this.lowFpsWarnedAt < 30000) return;
+    this.lowFpsWarnedAt = now;
+    toastWarn(
+      '帧率偏低',
+      `当前 ${this.fps.toFixed(1)} FPS（目标 ${goal}）。PERCLOS 等时间窗指标精度会下降，建议关闭其他占用 GPU 的程序，或在设置中改用 CPU 委托。`,
+      6500
+    );
   }
 
   drawOverlay(feat, state) {
-    const app = this.app;
+    const ctx = this.app;
     if (!CONFIG.render.showMesh && !CONFIG.render.showContours) {
-      app.overlay.clear();
-    } else if (app.simulate) {
-      app.overlay.drawSynthetic(feat, state);
-    } else {
-      app.overlay.draw(feat, state, {
-        vw: app.video.videoWidth,
-        vh: app.video.videoHeight,
-      });
+      ctx.overlay.clear();
+      return;
     }
+    if (ctx.simulate) {
+      ctx.overlay.drawSynthetic(feat, state);
+      return;
+    }
+    ctx.overlay.draw(feat, state, {
+      vw: ctx.video.videoWidth,
+      vh: ctx.video.videoHeight,
+    });
   }
 
   redrawAfterResize() {
-    const app = this.app;
-    app.overlay.resize();
-    const ind = app.lastInd;
-    const fus = app.lastFusion;
-    this.drawOverlay(app.lastFeat, {
-      closed: ind ? ind.eyeState === 'closed' : false,
-      mouthOpen: ind ? ind.mouthOpenMs > 0 : false,
-      level: fus ? fus.level : 'awake',
+    const ctx = this.app;
+    ctx.overlay.resize();
+    const metrics = ctx.lastInd;
+    const score = ctx.lastFusion;
+    this.drawOverlay(ctx.lastFeat, {
+      closed: Boolean(metrics && metrics.eyeState === 'closed'),
+      mouthOpen: Boolean(metrics && metrics.mouthOpenMs > 0),
+      level: score ? score.level : 'awake',
     });
   }
 
-  present(feat, ind, fus, now) {
-    const app = this.app;
-    this.drawOverlay(feat, {
+  present(feat, ind, fusion, now) {
+    const ctx = this.app;
+    const overlayState = {
       closed: ind.eyeState === 'closed',
       mouthOpen: ind.mouthOpenMs > 0,
-      level: fus.level,
-    });
+      level: fusion.level,
+    };
+    this.drawOverlay(feat, overlayState);
 
-    // 合成数据没真实帧率，传 NaN 让 HUD 显示占位
-    app.dash.updateHud(feat, ind, app.simulate ? NaN : this.fps, now);
-    this._setStageCls(fus);
-    app.dash.setFaceState(ind.facePresent, ind.facePresent ? 0 : 2000);
-    app.dash.setQualityState(ind);
+    // 演示模式没有真实采集帧率，传 NaN 让 HUD 掉回占位符
+    const fpsVal = ctx.simulate ? NaN : this.fps;
+    ctx.dash.updateHud(feat, ind, fpsVal, now);
+    this._setStageCls(fusion);
+    const lostMs = ind.facePresent ? 0 : 2000;
+    ctx.dash.setFaceState(ind.facePresent, lostMs);
+    ctx.dash.setQualityState(ind);
 
-    // 文案按 ~15Hz 节流就行，不用每帧重拼
-    if (this.lastReason === null || now - this.lastExplainAt >= 66) {
+    // 解释文案大约 15Hz 刷一次就够了，没必要每帧都拼
+    const shouldExplain = this.lastReason === null || now - this.lastExplainAt >= 66;
+    if (shouldExplain) {
       this.lastExplainAt = now;
-      this.lastReason = FusionEngine.explain(fus, ind);
+      this.lastReason = FusionEngine.explain(fusion, ind);
     }
-    app.dash.updateScore(fus, ind, this.lastReason);
-    app.dash.updateMetrics(ind, fus, now);
+    ctx.dash.updateScore(fusion, ind, this.lastReason);
+    ctx.dash.updateMetrics(ind, fusion, now);
 
     if (now - this.lastChartAt > 180) {
       this.lastChartAt = now;
-      app.drawCharts(now);
-      app.dash.updateEngineInfo({
-        avgMs: app.simulate ? 0 : app.engine.avgInferMs,
-        delegate: app.simulate ? '模拟' : app.engine.delegate || '--',
+      ctx.drawCharts(now);
+      ctx.dash.updateEngineInfo({
+        avgMs: ctx.simulate ? 0 : ctx.engine.avgInferMs,
+        delegate: ctx.simulate ? '模拟' : ctx.engine.delegate || '--',
       });
     }
   }
 
-  _setStageCls(fus) {
-    if (!this.stageEl) return;
-    const lv = fus.unreliable ? null : fus.level;
-    this.stageEl.classList.toggle('level-warn', lv === 'moderate' || lv === 'severe');
-    this.stageEl.classList.toggle('level-danger', lv === 'severe');
+  _setStageCls(fusion) {
+    const el = this.stageEl;
+    if (!el) return;
+    const lvl = fusion.unreliable ? null : fusion.level;
+    el.classList.toggle('level-warn', lvl === 'moderate' || lvl === 'severe');
+    el.classList.toggle('level-danger', lvl === 'severe');
   }
 }

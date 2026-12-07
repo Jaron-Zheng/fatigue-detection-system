@@ -4,38 +4,42 @@ import { TimeWindow } from '../util/ring-buffer.js';
 import { toastWarn } from './toast.js';
 
 export function createSettingsHandlers(app) {
-  function syncRender() {
-    toggleClass(app.video, 'mirrored', CONFIG.render.mirror);
-    toggleClass($('#btnMirror'), 'is-on', CONFIG.render.mirror);
-    toggleClass($('#btnMesh'), 'is-on', CONFIG.render.showMesh);
+  function applyRender() {
+    const { mirror, showMesh } = CONFIG.render;
+    toggleClass(app.video, 'mirrored', mirror);
+    toggleClass($('#btnMirror'), 'is-on', mirror);
+    toggleClass($('#btnMesh'), 'is-on', showMesh);
   }
 
   return {
     onWindowChange() {
-      const ms = CONFIG.window.waveSec * 1000;
+      const winMs = CONFIG.window.waveSec * 1000;
       app.indicators.syncWindows();
-      app.rawWin = new TimeWindow(ms, 40);
-      app.charts.setWindowMs(ms);
+      app.rawWin = new TimeWindow(winMs, 40);
+      app.charts.setWindowMs(winMs);
       setText($('#sPerclos'), `最近 ${CONFIG.window.perclosSec} 秒`);
     },
 
-    onRenderChange: syncRender,
+    onRenderChange: applyRender,
 
-    onTestAlarm: async (lv = 'moderate') => {
+    async onTestAlarm(lvl = 'moderate') {
       await app.alarm.unlock();
-      app.alarm.test(lv);
-      app.alarmUi.flash(lv);
+      app.alarm.test(lvl);
+      app.alarmUi.flash(lvl);
     },
 
-    onCameraChange: (id) => app._switchCamera(id),
+    onCameraChange(devId) {
+      return app._switchCamera(devId);
+    },
 
     onDelegateChange() {
       toastWarn('推理模式已切换', '需要重新开始检测才会生效');
     },
 
     onSimulateChange(on) {
-      const stage = on ? $('#selDemoStart')?.value || 'awake' : null;
-      app._setSimulate(on, stage);
+      let initStage = null;
+      if (on) initStage = $('#selDemoStart')?.value || 'awake';
+      app._setSimulate(on, initStage);
     },
   };
 }

@@ -1,3 +1,4 @@
+// 轻量 Canvas 折线图与等级时长占比条，支持 DPR 自适应和悬停读数
 import { fitCanvas, cssVar } from '../util/dom.js';
 import { CONFIG } from '../config.js';
 
@@ -10,21 +11,28 @@ const bandTokens = {
 const refTokens = { mild: '--lv-mild', moderate: '--lv-moderate', severe: '--lv-severe' };
 const lvShort = { mild: '轻度', moderate: '中度', severe: '重度' };
 
-// ctx.font 不认 CSS var()，这里只能手动跟 tokens.css 保持一致
+// canvas 的 ctx.font 不解析 CSS 变量，改 tokens.css 字体栈时这里要同步
 const axisFont =
   '10px "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif';
 
 export function levelBands() {
-  return CONFIG.fusion.levels.map((lv) => ({
-    from: lv.min,
-    to: lv.max,
-    color: cssVar(bandTokens[lv.key] ?? '--fill-tertiary', 'rgba(127,127,127,0.12)'),
-  }));
+  const out = [];
+  for (const lv of CONFIG.fusion.levels) {
+    const tok = bandTokens[lv.key] ?? '--fill-tertiary';
+    out.push({
+      from: lv.min,
+      to: lv.max,
+      color: cssVar(tok, 'rgba(127,127,127,0.12)'),
+    });
+  }
+  return out;
 }
 
 export function levelRefLines({ withValue = false } = {}) {
   const out = [];
-  for (const lv of CONFIG.fusion.levels) {
+  const levels = CONFIG.fusion.levels;
+  for (let i = 0; i < levels.length; i++) {
+    const lv = levels[i];
     const tok = refTokens[lv.key];
     if (!tok) continue;
     out.push({
@@ -64,47 +72,44 @@ export class LineChart {
   }
 
   resize() {
-    const ret = fitCanvas(this.canvas);
-    this.ctx = ret.ctx;
-    this.w = ret.w;
-    this.h = ret.h;
+    const { ctx, w, h } = fitCanvas(this.canvas);
+    this.ctx = ctx;
+    this.w = w;
+    this.h = h;
   }
 
-  // 节点 display:none 时画布会被夹成 1x1，恢复可见靠每帧核对 CSS 宽高自愈
+  // 容器藏起来时 rect 宽高是 0，画布会缩到 1x1，切回来靠渲染前核对尺寸重新 fit
   _ensureSize() {
-    const rc = this.canvas.getBoundingClientRect();
-    const cw = Math.max(1, Math.round(rc.width));
-    const ch = Math.max(1, Math.round(rc.height));
-    if (cw !== this.w || ch !== this.h) this.resize();
+    const rect = this.canvas.getBoundingClientRect();
+    const nextW = Math.max(1, Math.round(rect.width));
+    const nextH = Math.max(1, Math.round(rect.height));
+    if (nextW !== this.w || nextH !== this.h) this.resize();
   }
 
   render(data, nowTs) {
     this._ensureSize();
-    const ctx = this.ctx;
-    const w = this.w;
-    const h = this.h;
-    const o = this.opts;
-    const pad = o.padding;
-    const pw = Math.max(1, w - pad.left - pad.right);
-    const ph = Math.max(1, h - pad.top - pad.bottom);
+    const { ctx, w, h, opts } = this;
+    const pad = opts.padding;
+    const plotW = Math.max(1, w - pad.left - pad.right);
+    const plotH = Math.max(1, h - pad.top - pad.bottom);
 
     ctx.clearRect(0, 0, w, h);
 
     const tEnd = nowTs;
-    const tStart = nowTs - o.windowMs;
+    const tStart = nowTs - opts.windowMs;
 
-    let yMin = o.yMin;
-    let yMax = o.yMax;
+    let yMin = opts.yMin;
+    let yMax = opts.yMax;
     if (yMin === null || yMax === null) {
       let lo = Infinity;
       let hi = -Infinity;
-      for (const s of o.series) {
-        const arr = data[s.key] || [];
-        for (let i = 0; i < arr.length; i++) {
-          const v = arr[i].v;
-          if (!Number.isFinite(v)) continue;
-          if (v < lo) lo = v;
-          if (v > hi) hi = v;
+      for (const ser of opts.series) {
+        const list = data[ser.key] || [];
+        for (const item of list) {
+          const val = item.v;
+          if (!Number.isFinite(val)) continue;
+          if (val < lo) lo = val;
+          if (val > hi) hi = val;
         }
       }
       if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
@@ -112,149 +117,153 @@ export class LineChart {
         hi = 1;
       }
       if (hi - lo < 1e-6) hi = lo + 1;
-      const margin = (hi - lo) * 0.16;
-      if (yMin === null) yMin = lo - margin;
-      if (yMax === null) yMax = hi + margin;
+      const padY = (hi - lo) * 0.16;
+      if (yMin === null) yMin = lo - padY;
+      if (yMax === null) yMax = hi + padY;
     }
 
     const ySpan = yMax - yMin || 1;
     const tSpan = tEnd - tStart || 1;
-    const xOf = (t) => pad.left + ((t - tStart) / tSpan) * pw;
-    const yOf = (v) => pad.top + ph - ((v - yMin) / ySpan) * ph;
+    const xOf = (t) => pad.left + ((t - tStart) / tSpan) * plotW;
+    const yOf = (v) => pad.top + plotH - ((v - yMin) / ySpan) * plotH;
 
-    for (const b of o.bands) {
-      const y1 = yOf(Math.min(b.to, yMax));
-      const y2 = yOf(Math.max(b.from, yMin));
+    for (let i = 0; i < opts.bands.length; i++) {
+      const band = opts.bands[i];
+      const y1 = yOf(Math.min(band.to, yMax));
+      const y2 = yOf(Math.max(band.from, yMin));
       if (y2 <= y1) continue;
-      ctx.fillStyle = b.color;
-      ctx.fillRect(pad.left, y1, pw, y2 - y1);
+      ctx.fillStyle = band.color;
+      ctx.fillRect(pad.left, y1, plotW, y2 - y1);
     }
 
-    const gridClr = cssVar('--chart-grid', 'rgba(0,0,0,0.06)');
-    const axisClr = cssVar('--chart-axis', '#aeaeb2');
-    ctx.strokeStyle = gridClr;
+    const gridCol = cssVar('--chart-grid', 'rgba(0,0,0,0.06)');
+    const axisCol = cssVar('--chart-axis', '#aeaeb2');
+    ctx.strokeStyle = gridCol;
     ctx.lineWidth = 1;
-    ctx.fillStyle = axisClr;
+    ctx.fillStyle = axisCol;
     ctx.font = axisFont;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
 
-    for (let i = 0; i <= o.yTicks; i++) {
-      const v = yMin + (ySpan * i) / o.yTicks;
-      const y = Math.round(yOf(v)) + 0.5;
+    for (let i = 0; i <= opts.yTicks; i++) {
+      const val = yMin + (ySpan * i) / opts.yTicks;
+      // 落到半像素中心，1px 网格线才不会发虚
+      const y = Math.round(yOf(val)) + 0.5;
       ctx.beginPath();
       ctx.moveTo(pad.left, y);
-      ctx.lineTo(pad.left + pw, y);
+      ctx.lineTo(pad.left + plotW, y);
       ctx.stroke();
-      ctx.fillText(fmtTick(v, ySpan), pad.left - 6, y);
+      ctx.fillText(fmtTick(val, ySpan), pad.left - 6, y);
     }
 
-    if (o.showXAxis) {
+    if (opts.showXAxis) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      const stepMs = pickXStep(Math.max(0, tEnd - tStart)) * 1000;
-      for (let ts = tEnd; ts >= tStart; ts -= stepMs) {
+      const step = pickXStep(Math.max(0, tEnd - tStart)) * 1000;
+      for (let ts = tEnd; ts >= tStart; ts -= step) {
         const x = Math.round(xOf(ts)) + 0.5;
-        ctx.strokeStyle = gridClr;
+        ctx.strokeStyle = gridCol;
         ctx.beginPath();
         ctx.moveTo(x, pad.top);
-        ctx.lineTo(x, pad.top + ph);
+        ctx.lineTo(x, pad.top + plotH);
         ctx.stroke();
 
-        const ago = Math.round((tEnd - ts) / 1000);
-        ctx.fillStyle = axisClr;
-        ctx.fillText(ago === 0 ? '现在' : `-${ago}s`, x, pad.top + ph + 4);
+        const secAgo = Math.round((tEnd - ts) / 1000);
+        const label = secAgo === 0 ? '现在' : `-${secAgo}s`;
+        ctx.fillStyle = axisCol;
+        ctx.fillText(label, x, pad.top + plotH + 4);
       }
     }
 
-    for (const r of o.refLines) {
-      if (!Number.isFinite(r.y) || r.y < yMin || r.y > yMax) continue;
-      const y = Math.round(yOf(r.y)) + 0.5;
+    for (const ref of opts.refLines) {
+      if (!Number.isFinite(ref.y) || ref.y < yMin || ref.y > yMax) continue;
+      const y = Math.round(yOf(ref.y)) + 0.5;
 
       ctx.save();
-      ctx.strokeStyle = r.color || axisClr;
+      ctx.strokeStyle = ref.color || axisCol;
       ctx.lineWidth = 1.2;
-      ctx.setLineDash(r.dash || [4, 4]);
+      ctx.setLineDash(ref.dash || [4, 4]);
       ctx.beginPath();
       ctx.moveTo(pad.left, y);
-      ctx.lineTo(pad.left + pw, y);
+      ctx.lineTo(pad.left + plotW, y);
       ctx.stroke();
       ctx.restore();
 
-      if (r.label) {
-        const tw = ctx.measureText(r.label).width;
-        const lx = pad.left + pw - 5;
+      if (ref.label) {
+        const textW = ctx.measureText(ref.label).width;
+        const lx = pad.left + plotW - 5;
         const ly = y - 3;
         ctx.fillStyle = cssVar('--bg-elevated', '#fff');
         ctx.globalAlpha = 0.82;
-        ctx.fillRect(lx - tw - 4, ly - 11, tw + 8, 13);
+        ctx.fillRect(lx - textW - 4, ly - 11, textW + 8, 13);
         ctx.globalAlpha = 1;
-        ctx.fillStyle = r.color || axisClr;
+        ctx.fillStyle = ref.color || axisCol;
         ctx.textAlign = 'right';
         ctx.textBaseline = 'bottom';
-        ctx.fillText(r.label, lx, ly);
+        ctx.fillText(ref.label, lx, ly);
       }
     }
 
+    // 把折线和填充区域裁剪在坐标轴矩形内，避免边界点溢出到刻度文字上
     ctx.save();
     ctx.beginPath();
-    ctx.rect(pad.left, pad.top, pw, ph);
+    ctx.rect(pad.left, pad.top, plotW, plotH);
     ctx.clip();
 
-    for (const s of o.series) {
-      const raw = data[s.key] || [];
+    for (const ser of opts.series) {
+      const raw = data[ser.key] || [];
       if (raw.length < 2) continue;
 
-      // 同一像素列只留最新点，省得高频点叠着画
-      const pts = [];
-      let lastX = -1e9;
+      // 挤在同一像素列里的点只留最后一个，免得密密麻麻叠着描
+      const poly = [];
+      let prevX = -1e9;
       for (let i = 0; i < raw.length; i++) {
-        const p = raw[i];
-        if (!Number.isFinite(p.v) || p.t < tStart - 500) continue;
-        const px = xOf(p.t);
-        const py = yOf(p.v);
-        if (px - lastX < 0.75) {
-          pts[pts.length - 1] = { x: px, y: py };
+        const pt = raw[i];
+        if (!Number.isFinite(pt.v) || pt.t < tStart - 500) continue;
+        const px = xOf(pt.t);
+        const py = yOf(pt.v);
+        if (px - prevX < 0.75) {
+          poly[poly.length - 1] = { x: px, y: py };
         } else {
-          pts.push({ x: px, y: py });
-          lastX = px;
+          poly.push({ x: px, y: py });
+          prevX = px;
         }
       }
-      if (pts.length < 2) continue;
+      if (poly.length < 2) continue;
 
-      if (s.fill) {
-        const g = ctx.createLinearGradient(0, pad.top, 0, pad.top + ph);
-        g.addColorStop(0, s.fill);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
+      if (ser.fill) {
+        const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+        grad.addColorStop(0, ser.fill);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.moveTo(pts[0].x, pad.top + ph);
-        for (let k = 0; k < pts.length; k++) ctx.lineTo(pts[k].x, pts[k].y);
-        ctx.lineTo(pts[pts.length - 1].x, pad.top + ph);
+        ctx.moveTo(poly[0].x, pad.top + plotH);
+        for (const pt of poly) ctx.lineTo(pt.x, pt.y);
+        ctx.lineTo(poly[poly.length - 1].x, pad.top + plotH);
         ctx.closePath();
         ctx.fill();
       }
 
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = s.width || 1.8;
+      ctx.strokeStyle = ser.color;
+      ctx.lineWidth = ser.width || 1.8;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      ctx.setLineDash(s.dash || []);
+      ctx.setLineDash(ser.dash || []);
       ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k].x, pts[k].y);
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let k = 1; k < poly.length; k++) ctx.lineTo(poly[k].x, poly[k].y);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      const tail = pts[pts.length - 1];
-      ctx.fillStyle = s.color;
+      const endPt = poly[poly.length - 1];
+      ctx.fillStyle = ser.color;
       ctx.beginPath();
-      ctx.arc(tail.x, tail.y, 2.8, 0, Math.PI * 2);
+      ctx.arc(endPt.x, endPt.y, 2.8, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.globalAlpha = 0.22;
       ctx.beginPath();
-      ctx.arc(tail.x, tail.y, 6.5, 0, Math.PI * 2);
+      ctx.arc(endPt.x, endPt.y, 6.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
     }
@@ -262,8 +271,8 @@ export class LineChart {
 
     this._lastData = data;
     this._lastTs = nowTs;
-    if (o.interactive && this._hx !== null) {
-      this._paintHover(ctx, pad, pw, ph, tStart, tEnd, xOf, yOf);
+    if (opts.interactive && this._hx !== null) {
+      this._paintHover(ctx, pad, plotW, plotH, tStart, tEnd, xOf, yOf);
     }
   }
 
@@ -279,6 +288,7 @@ export class LineChart {
     });
   }
 
+  // 合并同一帧内多次 mousemove，最多每帧重绘一次
   _reqRedraw() {
     if (this._rafPending) return;
     this._rafPending = true;
@@ -288,15 +298,15 @@ export class LineChart {
     });
   }
 
-  _paintHover(ctx, pad, pw, ph, tStart, tEnd, xOf, yOf) {
+  _paintHover(ctx, pad, plotW, plotH, tStart, tEnd, xOf, yOf) {
     let best = null;
-    for (const s of this.opts.series) {
-      const list = this._lastData[s.key] || [];
-      for (let i = 0; i < list.length; i++) {
-        const pt = list[i];
+    for (const series of this.opts.series) {
+      const arr = this._lastData[series.key] || [];
+      for (let i = 0; i < arr.length; i++) {
+        const pt = arr[i];
         if (!Number.isFinite(pt.v) || pt.t < tStart || pt.t > tEnd) continue;
-        const d = Math.abs(xOf(pt.t) - this._hx);
-        if (!best || d < best.d) best = { d, t: pt.t, v: pt.v, color: s.color };
+        const dist = Math.abs(xOf(pt.t) - this._hx);
+        if (!best || dist < best.d) best = { d: dist, t: pt.t, v: pt.v, color: series.color };
       }
       if (best) break;
     }
@@ -304,15 +314,15 @@ export class LineChart {
 
     const px = xOf(best.t);
     const py = yOf(best.v);
-    const gx = Math.round(px) + 0.5;
+    const lineX = Math.round(px) + 0.5;
 
     ctx.save();
     ctx.strokeStyle = cssVar('--chart-axis', '#aeaeb2');
     ctx.globalAlpha = 0.55;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
-    ctx.moveTo(gx, pad.top);
-    ctx.lineTo(gx, pad.top + ph);
+    ctx.moveTo(lineX, pad.top);
+    ctx.lineTo(lineX, pad.top + plotH);
     ctx.stroke();
     ctx.restore();
 
@@ -322,66 +332,67 @@ export class LineChart {
     ctx.fill();
 
     const sec = Math.max(0, Math.round(best.t / 1000));
-    const txt = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} · ${best.v.toFixed(1)}`;
+    const clock = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    const txt = `${clock} · ${best.v.toFixed(1)}`;
 
     ctx.font = axisFont;
-    const tw = ctx.measureText(txt).width + 12;
-    const th = 18;
-    const tx = Math.min(Math.max(pad.left, px - tw / 2), pad.left + pw - tw);
-    let ty = py - th - 8;
-    if (ty < pad.top) ty = Math.min(py + 8, pad.top + ph - th);
+    const boxW = ctx.measureText(txt).width + 12;
+    const boxH = 18;
+    const boxX = Math.min(Math.max(pad.left, px - boxW / 2), pad.left + plotW - boxW);
+    const aboveY = py - boxH - 8;
+    const boxY = aboveY < pad.top ? Math.min(py + 8, pad.top + plotH - boxH) : aboveY;
 
     ctx.fillStyle = cssVar('--bg-elevated', '#fff');
     ctx.strokeStyle = cssVar('--chart-grid', 'rgba(0,0,0,0.12)');
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.rect(tx, ty, tw, th);
+    ctx.rect(boxX, boxY, boxW, boxH);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = cssVar('--text', '#1d1d1f');
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(txt, tx + tw / 2, ty + th / 2 + 0.5);
+    ctx.fillText(txt, boxX + boxW / 2, boxY + boxH / 2 + 0.5);
   }
 }
 
+/** 渲染清醒/轻度/中度/重度四段横向占比条 */
 export function renderDistribution(container, ratios, labels, colors) {
   container.innerHTML = '';
   const keys = ['awake', 'mild', 'moderate', 'severe'];
-  keys.forEach((k) => {
-    const pct = (ratios[k] || 0) * 100;
-    if (pct <= 0.05) return;
+  for (const key of keys) {
+    const pct = (ratios[key] || 0) * 100;
+    if (pct <= 0.05) continue;
 
     const seg = document.createElement('div');
     seg.className = 'dist-seg';
     seg.style.flexBasis = pct + '%';
-    seg.style.background = colors[k];
+    seg.style.background = colors[key];
     seg.textContent = pct >= 8 ? `${pct.toFixed(1)}%` : '';
-    seg.title = `${labels[k]} ${pct.toFixed(1)}%`;
+    seg.title = `${labels[key]} ${pct.toFixed(1)}%`;
     container.appendChild(seg);
-  });
+  }
 
   if (!container.children.length) {
-    const empty = document.createElement('div');
-    empty.className = 'dist-seg';
-    empty.style.flexBasis = '100%';
-    empty.style.background = 'var(--fill-tertiary)';
-    container.appendChild(empty);
+    const bar = document.createElement('div');
+    bar.className = 'dist-seg';
+    bar.style.flexBasis = '100%';
+    bar.style.background = 'var(--fill-tertiary)';
+    container.appendChild(bar);
   }
 }
 
+// 选最接近 4 等分跨度的“整洁”秒数刻度步长
 function pickXStep(spanMs) {
-  const rough = spanMs / 4 / 1000;
-  const cands = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
-  for (let i = 0; i < cands.length; i++) {
-    if (cands[i] >= rough) return cands[i];
+  const target = spanMs / 4 / 1000;
+  const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+  for (const step of steps) {
+    if (step >= target) return step;
   }
-  return cands[cands.length - 1];
+  return steps[steps.length - 1];
 }
 
 function fmtTick(val, span) {
-  if (span >= 50) return String(Math.round(val));
-  if (span >= 5) return val.toFixed(1);
-  return val.toFixed(2);
+  return span >= 50 ? String(Math.round(val)) : span >= 5 ? val.toFixed(1) : val.toFixed(2);
 }

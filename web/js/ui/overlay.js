@@ -1,3 +1,4 @@
+// 视频叠加层绘制：真实模式画 478 点网格/轮廓/姿态轴，演示模式画参数驱动示意脸
 import { CONFIG } from '../config.js';
 import { fitCanvas, cssVar } from '../util/dom.js';
 import {
@@ -33,10 +34,10 @@ export class Overlay {
   }
 
   resize() {
-    const res = fitCanvas(this.canvas);
-    this.w = res.w;
-    this.h = res.h;
-    this.ctx = res.ctx;
+    const { w, h, ctx } = fitCanvas(this.canvas);
+    this.w = w;
+    this.h = h;
+    this.ctx = ctx;
   }
 
   clear() {
@@ -46,181 +47,186 @@ export class Overlay {
 
   draw(feat, state, videoSize) {
     if (!this.w) this.resize();
-    const c = this.ctx;
-    c.clearRect(0, 0, this.w, this.h);
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.w, this.h);
     if (!feat || !feat.ok || !feat.landmarks) return;
 
-    const pts = feat.landmarks;
-    const map = this._makeMapper(videoSize);
-    const pal = this.colors;
-    const cfg = CONFIG.render;
+    const landmarks = feat.landmarks;
+    const toCanvas = this._makeMapper(videoSize);
+    const col = this.colors;
+    const opt = CONFIG.render;
 
-    if (cfg.showMesh) {
+    if (opt.showMesh) {
       if (this.meshEdges) {
-        // 裁在脸廓里面，线框就不会跑出边缘
-        c.save();
-        this._pathPts(c, pts, CONTOUR_FACE_OVAL, map, true);
-        c.clip();
-        c.strokeStyle = pal.meshLine;
-        c.lineWidth = 1;
-        const p = new Path2D();
-        for (const [a, b] of this.meshEdges) {
-          const p0 = map(pts[a]);
-          const p1 = map(pts[b]);
-          p.moveTo(p0.x, p0.y);
-          p.lineTo(p1.x, p1.y);
+        // 先按脸廓 clip 一圈，免得网格线扎到外面去
+        ctx.save();
+        this._pathPts(ctx, landmarks, CONTOUR_FACE_OVAL, toCanvas, true);
+        ctx.clip();
+        ctx.strokeStyle = col.meshLine;
+        ctx.lineWidth = 1;
+        const path = new Path2D();
+        for (let i = 0; i < this.meshEdges.length; i++) {
+          const [a, b] = this.meshEdges[i];
+          const p0 = toCanvas(landmarks[a]);
+          const p1 = toCanvas(landmarks[b]);
+          path.moveTo(p0.x, p0.y);
+          path.lineTo(p1.x, p1.y);
         }
-        c.stroke(p);
-        c.restore();
+        ctx.stroke(path);
+        ctx.restore();
       } else {
-        c.fillStyle = pal.mesh;
-        const p = new Path2D();
-        for (const idx of MESH_SPARSE) {
-          const pt = map(pts[idx]);
-          p.moveTo(pt.x + 0.9, pt.y);
-          p.arc(pt.x, pt.y, 0.9, 0, Math.PI * 2);
+        ctx.fillStyle = col.mesh;
+        const path = new Path2D();
+        for (let i = 0; i < MESH_SPARSE.length; i++) {
+          const pt = toCanvas(landmarks[MESH_SPARSE[i]]);
+          path.moveTo(pt.x + 0.9, pt.y);
+          path.arc(pt.x, pt.y, 0.9, 0, Math.PI * 2);
         }
-        c.fill(p);
+        ctx.fill(path);
         if (!this._noEdges) this._loadEdges();
       }
     }
 
-    if (cfg.showContours) {
-      c.lineJoin = 'round';
-      c.lineCap = 'round';
+    if (opt.showContours) {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
 
-      c.lineWidth = 1.5;
-      this._pathPts(c, pts, CONTOUR_FACE_OVAL, map, true);
-      c.strokeStyle = pal.oval;
-      c.stroke();
+      ctx.lineWidth = 1.5;
+      this._pathPts(ctx, landmarks, CONTOUR_FACE_OVAL, toCanvas, true);
+      ctx.strokeStyle = col.oval;
+      ctx.stroke();
 
-      c.strokeStyle = 'rgba(255,255,255,0.4)';
-      c.lineWidth = 1.25;
-      this._pathPts(c, pts, CONTOUR_LEFT_BROW, map, false);
-      c.stroke();
-      this._pathPts(c, pts, CONTOUR_RIGHT_BROW, map, false);
-      c.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+      ctx.lineWidth = 1.25;
+      this._pathPts(ctx, landmarks, CONTOUR_LEFT_BROW, toCanvas, false);
+      ctx.stroke();
+      this._pathPts(ctx, landmarks, CONTOUR_RIGHT_BROW, toCanvas, false);
+      ctx.stroke();
 
       const closed = Boolean(state && state.closed);
-      const eyeCol = closed ? pal.eyeClosed : pal.eye;
-      c.strokeStyle = eyeCol;
-      c.lineWidth = closed ? 2.5 : 1.5;
-      c.shadowColor = eyeCol;
-      c.shadowBlur = closed ? 9 : 0;
-      this._pathPts(c, pts, CONTOUR_LEFT_EYE, map, true);
-      c.stroke();
-      this._pathPts(c, pts, CONTOUR_RIGHT_EYE, map, true);
-      c.stroke();
-      c.shadowBlur = 0;
+      const eyeCol = closed ? col.eyeClosed : col.eye;
+      ctx.strokeStyle = eyeCol;
+      ctx.lineWidth = closed ? 2.5 : 1.5;
+      ctx.shadowColor = eyeCol;
+      ctx.shadowBlur = closed ? 9 : 0;
+      this._pathPts(ctx, landmarks, CONTOUR_LEFT_EYE, toCanvas, true);
+      ctx.stroke();
+      this._pathPts(ctx, landmarks, CONTOUR_RIGHT_EYE, toCanvas, true);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
 
       const open = Boolean(state && state.mouthOpen);
-      c.strokeStyle = open ? pal.mouth : 'rgba(255,255,255,0.5)';
-      c.lineWidth = open ? 2.1 : 1.5;
+      ctx.strokeStyle = open ? col.mouth : 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = open ? 2.1 : 1.5;
       if (open) {
-        c.shadowColor = pal.mouth;
-        c.shadowBlur = 8;
+        ctx.shadowColor = col.mouth;
+        ctx.shadowBlur = 8;
       }
-      this._pathPts(c, pts, CONTOUR_LIPS_OUTER, map, true);
-      c.stroke();
-      this._pathPts(c, pts, CONTOUR_LIPS_INNER, map, true);
-      c.stroke();
-      c.shadowBlur = 0;
+      this._pathPts(ctx, landmarks, CONTOUR_LIPS_OUTER, toCanvas, true);
+      ctx.stroke();
+      this._pathPts(ctx, landmarks, CONTOUR_LIPS_INNER, toCanvas, true);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
     }
 
-    if (cfg.showIris && pts.length > IRIS_LEFT_CENTER) {
-      c.strokeStyle = pal.iris;
-      c.fillStyle = pal.iris;
-      c.lineWidth = 1.25;
-      [IRIS_LEFT, IRIS_RIGHT].forEach((ring) => {
-        this._pathPts(c, pts, ring, map, true);
-        c.stroke();
-      });
-      [IRIS_LEFT_CENTER, IRIS_RIGHT_CENTER].forEach((ci) => {
-        const pt = map(pts[ci]);
-        c.beginPath();
-        c.arc(pt.x, pt.y, 1.8, 0, Math.PI * 2);
-        c.fill();
-      });
+    if (opt.showIris && landmarks.length > IRIS_LEFT_CENTER) {
+      ctx.strokeStyle = col.iris;
+      ctx.fillStyle = col.iris;
+      ctx.lineWidth = 1.25;
+      for (const ring of [IRIS_LEFT, IRIS_RIGHT]) {
+        this._pathPts(ctx, landmarks, ring, toCanvas, true);
+        ctx.stroke();
+      }
+      for (const centerIdx of [IRIS_LEFT_CENTER, IRIS_RIGHT_CENTER]) {
+        const pt = toCanvas(landmarks[centerIdx]);
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
-    this._drawAxes(c, feat, map(pts[NOSE_TIP]), feat.scale);
+    this._drawAxes(ctx, feat, toCanvas(landmarks[NOSE_TIP]), feat.scale);
   }
 
+  // 演示模式没真画面，按合成的 EAR/MAR/欧拉角画张示意脸
   drawSynthetic(feat, state) {
     if (!this.w) this.resize();
-    const c = this.ctx;
+    const ctx = this.ctx;
     const w = this.w;
     const h = this.h;
-    c.clearRect(0, 0, w, h);
+    ctx.clearRect(0, 0, w, h);
     if (!feat) return;
 
-    const cx = w / 2;
-    const cy = h * 0.46;
-    const r = Math.min(w, h) * 0.26;
-    const yr = (feat.yaw || 0) * DEG2RAD;
-    const rr = (feat.roll || 0) * DEG2RAD;
-    const pr = (feat.pitch || 0) * DEG2RAD;
+    const midX = w / 2;
+    const midY = h * 0.46;
+    const rad = Math.min(w, h) * 0.26;
+    const yawR = (feat.yaw || 0) * DEG2RAD;
+    const rollR = (feat.roll || 0) * DEG2RAD;
+    const pitchR = (feat.pitch || 0) * DEG2RAD;
 
     const open = clamp((feat.ear - 0.055) / (0.3 - 0.055), 0, 1);
     const jaw = clamp(feat.jawOpen ?? clamp((feat.mar - 0.06) / (0.85 - 0.06), 0, 1), 0, 1);
     const lv = (state && state.level) || 'awake';
-    const lvCol = {
+    const lvPalette = {
       awake: cssVar('--lv-awake', '#1fa355'),
       mild: cssVar('--lv-mild', '#a87705'),
       moderate: cssVar('--lv-moderate', '#f2680c'),
       severe: cssVar('--lv-severe', '#e02b2b'),
     };
-    const tone = lvCol[lv] || lvCol.awake;
+    const tone = lvPalette[lv] || lvPalette.awake;
 
-    const wt = lv === 'severe' ? 1 : lv === 'moderate' ? 0.6 : lv === 'mild' ? 0.3 : 0;
-    const dy = Math.sin((feat.ts || 0) / 1900) * r * 0.012;
+    let tired = 0;
+    if (lv === 'severe') tired = 1;
+    else if (lv === 'moderate') tired = 0.6;
+    else if (lv === 'mild') tired = 0.3;
+    const bobY = Math.sin((feat.ts || 0) / 1900) * rad * 0.012;
 
-    c.save();
-    c.translate(cx + Math.sin(yr) * r * 0.55, cy + Math.sin(pr) * r * 0.38 + dy);
-    c.rotate(rr);
-    const fx = Math.cos(yr);
+    ctx.save();
+    ctx.translate(midX + Math.sin(yawR) * rad * 0.55, midY + Math.sin(pitchR) * rad * 0.38 + bobY);
+    ctx.rotate(rollR);
+    const scaleX = Math.cos(yawR);
 
-    c.strokeStyle = hexAlpha(tone, 0.55);
-    c.lineWidth = 1.5;
-    c.beginPath();
-    c.arc(0, 0, r * 1.28, 0, Math.PI * 2);
-    c.stroke();
+    ctx.strokeStyle = hexAlpha(tone, 0.55);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, rad * 1.28, 0, Math.PI * 2);
+    ctx.stroke();
 
-    this._drawFakeHead(c, r, fx);
-    this._drawFakeFace(c, r, fx, open, jaw, wt, state, Math.sin(yr));
-    c.restore();
+    this._drawFakeHead(ctx, rad, scaleX);
+    this._drawFakeFace(ctx, rad, scaleX, open, jaw, tired, state, Math.sin(yawR));
+    ctx.restore();
 
     const pillTxt = `演示模式 · ${feat.phase || '--'}`;
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    const pw = Math.max(150, c.measureText(pillTxt).width + 64);
-    const ph = 28;
-    const py = h - 52;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const pillW = Math.max(150, ctx.measureText(pillTxt).width + 64);
+    const pillH = 28;
+    const pillY = h - 52;
 
-    c.fillStyle = 'rgba(0,0,0,0.5)';
-    c.strokeStyle = hexAlpha(tone, 0.55);
-    c.lineWidth = 1.2;
-    c.beginPath();
-    c.roundRect(w / 2 - pw / 2, py, pw, ph, ph / 2);
-    c.fill();
-    c.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.strokeStyle = hexAlpha(tone, 0.55);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(w / 2 - pillW / 2, pillY, pillW, pillH, pillH / 2);
+    ctx.fill();
+    ctx.stroke();
 
-    c.fillStyle = tone;
-    c.beginPath();
-    c.arc(w / 2 - pw / 2 + 16, py + ph / 2, 3.2, 0, Math.PI * 2);
-    c.fill();
+    ctx.fillStyle = tone;
+    ctx.beginPath();
+    ctx.arc(w / 2 - pillW / 2 + 16, pillY + pillH / 2, 3.2, 0, Math.PI * 2);
+    ctx.fill();
 
-    c.fillStyle = 'rgba(255,255,255,0.92)';
-    c.font = '600 13px Inter, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-    c.fillText(pillTxt, w / 2 + 8, py + ph / 2 + 0.5);
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.font = '600 13px Inter, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText(pillTxt, w / 2 + 8, pillY + pillH / 2 + 0.5);
 
-    c.font = '400 11px Inter, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-    c.fillStyle = 'rgba(255,255,255,0.55)';
-    c.textBaseline = 'alphabetic';
-    const cap = document.body.classList.contains('pro-mode')
+    ctx.font = '400 11px Inter, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.textBaseline = 'alphabetic';
+    const hint = document.body.classList.contains('pro-mode')
       ? '示意脸由 EAR / MAR / 头部角度直接驱动，用于演示与自动化测试'
       : '这是模拟出来的脸，不使用摄像头';
-    c.fillText(cap, w / 2, h - 14);
+    ctx.fillText(hint, w / 2, h - 14);
   }
 
   _readColors() {
@@ -235,246 +241,258 @@ export class Overlay {
     };
   }
 
+  // 懒加载 MediaPipe 官方三角网格边表，并只保留稀疏子集内的连边
   async _loadEdges() {
     try {
-      const base = new URL('../../vendor', import.meta.url).href;
-      const mod = await import(`${base}/tasks-vision/vision_bundle.mjs`);
-      const tess = mod.FaceLandmarker.FACE_LANDMARKS_TESSELATION;
-      if (!Array.isArray(tess) || !tess.length) throw new Error('empty tessellation');
+      const vendorUrl = new URL('../../vendor', import.meta.url).href;
+      const mod = await import(`${vendorUrl}/tasks-vision/vision_bundle.mjs`);
+      const edges = mod.FaceLandmarker.FACE_LANDMARKS_TESSELATION;
+      if (!Array.isArray(edges) || !edges.length) throw new Error('empty tessellation');
 
-      const keep = new Set(MESH_SPARSE);
-      const out = [];
-      for (const seg of tess) {
-        if (keep.has(seg.start) && keep.has(seg.end)) out.push([seg.start, seg.end]);
+      const wanted = new Set(MESH_SPARSE);
+      const pairs = [];
+      for (let i = 0; i < edges.length; i++) {
+        const seg = edges[i];
+        if (wanted.has(seg.start) && wanted.has(seg.end)) pairs.push([seg.start, seg.end]);
       }
-      this.meshEdges = out;
+      this.meshEdges = pairs;
     } catch {
-      // 拿不到边表就算了，后面直接画点云不重试
+      // 边表加载失败就不再重试了，退回稀疏点云
       this._noEdges = true;
     }
   }
 
-  _drawFakeHead(c, r, fx) {
-    const hw = r * 0.72 * Math.max(0.72, fx);
-    const hh = r * 1.02;
-    c.beginPath();
-    c.moveTo(0, -hh);
-    c.bezierCurveTo(hw * 0.82, -hh, hw, -hh * 0.55, hw * 0.98, -hh * 0.08);
-    c.bezierCurveTo(hw * 0.96, hh * 0.4, hw * 0.5, hh * 0.9, 0, hh * 0.98);
-    c.bezierCurveTo(-hw * 0.5, hh * 0.9, -hw * 0.96, hh * 0.4, -hw * 0.98, -hh * 0.08);
-    c.bezierCurveTo(-hw, -hh * 0.55, -hw * 0.82, -hh, 0, -hh);
-    c.closePath();
-    c.fillStyle = 'rgba(255,255,255,0.035)';
-    c.fill();
-    c.strokeStyle = 'rgba(255,255,255,0.5)';
-    c.lineWidth = 1.6;
-    c.stroke();
+  _drawFakeHead(ctx, rad, fx) {
+    const halfW = rad * 0.72 * Math.max(0.72, fx);
+    const halfH = rad * 1.02;
+    ctx.beginPath();
+    ctx.moveTo(0, -halfH);
+    ctx.bezierCurveTo(halfW * 0.82, -halfH, halfW, -halfH * 0.55, halfW * 0.98, -halfH * 0.08);
+    ctx.bezierCurveTo(halfW * 0.96, halfH * 0.4, halfW * 0.5, halfH * 0.9, 0, halfH * 0.98);
+    ctx.bezierCurveTo(-halfW * 0.5, halfH * 0.9, -halfW * 0.96, halfH * 0.4, -halfW * 0.98, -halfH * 0.08);
+    ctx.bezierCurveTo(-halfW, -halfH * 0.55, -halfW * 0.82, -halfH, 0, -halfH);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
   }
 
-  _drawFakeFace(c, r, fx, open, jaw, wt, state, gaze = 0) {
+  _drawFakeFace(ctx, rad, fx, open, jaw, fatigueWeight, state, gaze = 0) {
     const mouthOpen = Boolean(state && state.mouthOpen);
-    const ey = -r * 0.02;
-    const span = r * 0.33 * Math.max(0.78, fx);
-    const ehw = r * 0.17;
-    const up = r * 0.115 * (0.06 + 0.94 * open) * (1 - wt * 0.32);
-    const lo = r * 0.068;
+    const ey = -rad * 0.02;
+    const eyeDx = rad * 0.33 * Math.max(0.78, fx);
+    const eyeHw = rad * 0.17;
+    const topH = rad * 0.115 * (0.06 + 0.94 * open) * (1 - fatigueWeight * 0.32);
+    const botH = rad * 0.068;
 
-    for (const side of [-1, 1]) {
-      const ex = side * span;
-      const drop = wt * r * 0.055 + (1 - open) * r * 0.018;
-      const by = ey - r * 0.15 - drop;
-      const xIn = ex - side * ehw * 1.0;
-      const xOut = ex + side * ehw * 1.18;
+    const sides = [-1, 1];
+    for (let i = 0; i < sides.length; i++) {
+      const side = sides[i];
+      const cx = side * eyeDx;
+      const drop = fatigueWeight * rad * 0.055 + (1 - open) * rad * 0.018;
+      const by = ey - rad * 0.15 - drop;
+      const xIn = cx - side * eyeHw * 1.0;
+      const xOut = cx + side * eyeHw * 1.18;
 
-      c.strokeStyle = 'rgba(255,255,255,0.6)';
-      c.lineWidth = r * 0.024;
-      c.lineCap = 'round';
-      c.beginPath();
-      c.moveTo(xIn, by + r * 0.012 + wt * r * 0.026);
-      c.quadraticCurveTo(ex, by - r * 0.05, xOut, by + r * 0.014);
-      c.stroke();
-      c.lineCap = 'butt';
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+      ctx.lineWidth = rad * 0.024;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(xIn, by + rad * 0.012 + fatigueWeight * rad * 0.026);
+      ctx.quadraticCurveTo(cx, by - rad * 0.05, xOut, by + rad * 0.014);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
 
-      if (up > r * 0.012) {
+      if (topH > rad * 0.012) {
         const eyePath = () => {
-          c.beginPath();
-          c.moveTo(ex - ehw, ey);
-          c.quadraticCurveTo(ex, ey - up * 2.0, ex + ehw, ey);
-          c.quadraticCurveTo(ex, ey + lo * 2.0, ex - ehw, ey);
-          c.closePath();
+          ctx.beginPath();
+          ctx.moveTo(cx - eyeHw, ey);
+          ctx.quadraticCurveTo(cx, ey - topH * 2.0, cx + eyeHw, ey);
+          ctx.quadraticCurveTo(cx, ey + botH * 2.0, cx - eyeHw, ey);
+          ctx.closePath();
         };
 
         eyePath();
-        c.fillStyle = 'rgba(8,12,17,0.88)';
-        c.fill();
+        ctx.fillStyle = 'rgba(8,12,17,0.88)';
+        ctx.fill();
 
-        c.save();
+        ctx.save();
         eyePath();
-        c.clip();
-        const ir = r * 0.062;
-        const ix = ex + gaze * r * 0.035;
-        const iy = ey - up * 0.22 + lo * 0.2;
+        ctx.clip();
+        const irisR = rad * 0.062;
+        const irisX = cx + gaze * rad * 0.035;
+        const irisY = ey - topH * 0.22 + botH * 0.2;
 
-        c.fillStyle = 'rgba(122,146,178,0.92)';
-        c.beginPath();
-        c.arc(ix, iy, ir, 0, Math.PI * 2);
-        c.fill();
+        ctx.fillStyle = 'rgba(122,146,178,0.92)';
+        ctx.beginPath();
+        ctx.arc(irisX, irisY, irisR, 0, Math.PI * 2);
+        ctx.fill();
 
-        c.fillStyle = 'rgba(4,8,12,0.75)';
-        c.beginPath();
-        c.arc(ix, iy, ir * 0.45, 0, Math.PI * 2);
-        c.fill();
+        ctx.fillStyle = 'rgba(4,8,12,0.75)';
+        ctx.beginPath();
+        ctx.arc(irisX, irisY, irisR * 0.45, 0, Math.PI * 2);
+        ctx.fill();
 
-        c.fillStyle = 'rgba(255,255,255,0.9)';
-        c.beginPath();
-        c.arc(ix - ir * 0.32, iy - ir * 0.36, ir * 0.24, 0, Math.PI * 2);
-        c.fill();
-        c.restore();
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.beginPath();
+        ctx.arc(irisX - irisR * 0.32, irisY - irisR * 0.36, irisR * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
 
-        c.strokeStyle = 'rgba(255,255,255,0.85)';
-        c.lineWidth = 1.5;
-        c.beginPath();
-        c.moveTo(ex - ehw, ey);
-        c.quadraticCurveTo(ex, ey - up * 2.0, ex + ehw, ey);
-        c.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - eyeHw, ey);
+        ctx.quadraticCurveTo(cx, ey - topH * 2.0, cx + eyeHw, ey);
+        ctx.stroke();
 
-        c.strokeStyle = 'rgba(255,255,255,0.28)';
-        c.lineWidth = 1.1;
-        c.beginPath();
-        c.moveTo(ex - ehw, ey);
-        c.quadraticCurveTo(ex, ey + lo * 2.0, ex + ehw, ey);
-        c.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(cx - eyeHw, ey);
+        ctx.quadraticCurveTo(cx, ey + botH * 2.0, cx + eyeHw, ey);
+        ctx.stroke();
       } else {
-        c.strokeStyle = this.colors.eyeClosed;
-        c.lineWidth = 2.2;
-        c.lineCap = 'round';
-        c.shadowColor = this.colors.eyeClosed;
-        c.shadowBlur = 9;
-        c.beginPath();
-        c.moveTo(ex - ehw, ey - r * 0.012);
-        c.quadraticCurveTo(ex, ey + r * 0.05, ex + ehw, ey - r * 0.012);
-        c.stroke();
-        c.shadowBlur = 0;
-        c.lineCap = 'butt';
+        ctx.strokeStyle = this.colors.eyeClosed;
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = this.colors.eyeClosed;
+        ctx.shadowBlur = 9;
+        ctx.beginPath();
+        ctx.moveTo(cx - eyeHw, ey - rad * 0.012);
+        ctx.quadraticCurveTo(cx, ey + rad * 0.05, cx + eyeHw, ey - rad * 0.012);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.lineCap = 'butt';
       }
     }
 
-    c.strokeStyle = 'rgba(255,255,255,0.35)';
-    c.lineWidth = 1.5;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(gaze * r * 0.02, r * 0.02);
-    c.quadraticCurveTo(gaze * r * 0.045, r * 0.16, gaze * r * 0.015, r * 0.235);
-    c.stroke();
-    c.lineCap = 'butt';
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(gaze * rad * 0.02, rad * 0.02);
+    ctx.quadraticCurveTo(gaze * rad * 0.045, rad * 0.16, gaze * rad * 0.015, rad * 0.235);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
 
-    const mhw = r * 0.2 * Math.max(0.8, fx);
-    const my = r * 0.5;
-    const ty = my - r * 0.026 - jaw * r * 0.05;
-    const by = my + r * 0.028 + jaw * r * 0.34;
-    const rd = clamp((jaw - 0.35) / 0.65, 0, 1);
-    const bcy = my + (by - my) * (1 - rd * 0.45);
-    const bcx = mhw * (1 - rd * 0.15);
+    const mouthHw = rad * 0.2 * Math.max(0.8, fx);
+    const mouthY = rad * 0.5;
+    const lipTop = mouthY - rad * 0.026 - jaw * rad * 0.05;
+    const lipBot = mouthY + rad * 0.028 + jaw * rad * 0.34;
+    const round = clamp((jaw - 0.35) / 0.65, 0, 1);
+    const bcy = mouthY + (lipBot - mouthY) * (1 - round * 0.45);
+    const bcx = mouthHw * (1 - round * 0.15);
 
-    c.beginPath();
-    c.moveTo(-mhw, my - r * 0.006);
-    c.quadraticCurveTo(-mhw * 0.5, ty, 0, ty);
-    c.quadraticCurveTo(mhw * 0.5, ty, mhw, my - r * 0.006);
-    c.quadraticCurveTo(bcx, bcy, 0, by - rd * r * 0.02);
-    c.quadraticCurveTo(-bcx, bcy, -mhw, my - r * 0.006);
-    c.closePath();
+    ctx.beginPath();
+    ctx.moveTo(-mouthHw, mouthY - rad * 0.006);
+    ctx.quadraticCurveTo(-mouthHw * 0.5, lipTop, 0, lipTop);
+    ctx.quadraticCurveTo(mouthHw * 0.5, lipTop, mouthHw, mouthY - rad * 0.006);
+    ctx.quadraticCurveTo(bcx, bcy, 0, lipBot - round * rad * 0.02);
+    ctx.quadraticCurveTo(-bcx, bcy, -mouthHw, mouthY - rad * 0.006);
+    ctx.closePath();
 
-    c.fillStyle = jaw > 0.06 ? 'rgba(10,7,11,0.92)' : 'rgba(255,255,255,0.05)';
-    c.fill();
+    ctx.fillStyle = jaw > 0.06 ? 'rgba(10,7,11,0.92)' : 'rgba(255,255,255,0.05)';
+    ctx.fill();
 
-    c.strokeStyle = mouthOpen ? this.colors.mouth : 'rgba(255,255,255,0.5)';
-    c.lineWidth = mouthOpen ? 2.1 : 1.5;
+    ctx.strokeStyle = mouthOpen ? this.colors.mouth : 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = mouthOpen ? 2.1 : 1.5;
     if (mouthOpen) {
-      c.shadowColor = this.colors.mouth;
-      c.shadowBlur = 8;
+      ctx.shadowColor = this.colors.mouth;
+      ctx.shadowBlur = 8;
     }
-    c.stroke();
-    c.shadowBlur = 0;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
   }
 
-  // 按 object-fit: cover 把归一化坐标映回画布，镜像翻转和 video 保持一致
+  // 归一化坐标按 object-fit: cover 映射回 canvas，镜像方向跟 video 同步
   _makeMapper(videoSize) {
-    const sw = (videoSize && videoSize.vw) || 4;
-    const sh = (videoSize && videoSize.vh) || 3;
-    const bw = this.w;
-    const bh = this.h;
-    const k = Math.max(bw / sw, bh / sh);
-    const dw = sw * k;
-    const dh = sh * k;
-    const ox = (bw - dw) / 2;
-    const oy = (bh - dh) / 2;
-    const mir = CONFIG.render.mirror;
-    return (pt) => ({ x: ox + (mir ? 1 - pt.x : pt.x) * dw, y: oy + pt.y * dh });
+    const vidW = (videoSize && videoSize.vw) || 4;
+    const vidH = (videoSize && videoSize.vh) || 3;
+    const cvsW = this.w;
+    const cvsH = this.h;
+    const scale = Math.max(cvsW / vidW, cvsH / vidH);
+    const drawW = vidW * scale;
+    const drawH = vidH * scale;
+    const offX = (cvsW - drawW) / 2;
+    const offY = (cvsH - drawH) / 2;
+    const flipped = CONFIG.render.mirror;
+    return (pt) => {
+      const nx = flipped ? 1 - pt.x : pt.x;
+      return { x: offX + nx * drawW, y: offY + pt.y * drawH };
+    };
   }
 
-  _pathPts(c, pts, idxs, map, closed) {
-    c.beginPath();
-    for (let i = 0; i < idxs.length; i++) {
-      const p = map(pts[idxs[i]]);
-      if (i === 0) c.moveTo(p.x, p.y);
-      else c.lineTo(p.x, p.y);
+  _pathPts(ctx, landmarks, indices, map, closed) {
+    ctx.beginPath();
+    for (let i = 0; i < indices.length; i++) {
+      const pt = map(landmarks[indices[i]]);
+      if (i === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
     }
-    if (closed) c.closePath();
+    if (closed) ctx.closePath();
   }
 
-  _drawAxes(c, feat, origin, scale) {
+  // 在鼻尖处画红/绿/蓝三轴，直观反映当前解算出的头部姿态
+  _drawAxes(ctx, feat, origin, scale) {
     if (!Number.isFinite(feat.pitch)) return;
 
-    const len = Math.max(30, Math.min(70, (scale || 0.2) * this.w * 0.5));
-    const sgn = CONFIG.render.mirror ? -1 : 1;
-    const pr = feat.pitch * DEG2RAD;
-    const yr = feat.yaw * DEG2RAD * sgn;
-    const rr = feat.roll * DEG2RAD * sgn;
+    const arm = Math.max(30, Math.min(70, (scale || 0.2) * this.w * 0.5));
+    const flip = CONFIG.render.mirror ? -1 : 1;
+    const rx = feat.pitch * DEG2RAD;
+    const ry = feat.yaw * DEG2RAD * flip;
+    const rz = feat.roll * DEG2RAD * flip;
 
-    const cp = Math.cos(pr),
-      sp = Math.sin(pr);
-    const cy = Math.cos(yr),
-      sy = Math.sin(yr);
-    const cr = Math.cos(rr),
-      sr = Math.sin(rr);
+    const cp = Math.cos(rx);
+    const sp = Math.sin(rx);
+    const cy = Math.cos(ry);
+    const sy = Math.sin(ry);
+    const cr = Math.cos(rz);
+    const sr = Math.sin(rz);
 
-    // Rz(roll)*Ry(yaw)*Rx(pitch) 前两行投影
+    // 取 Rz(roll) * Ry(yaw) * Rx(pitch) 前两行做正交投影
     const axes = [
       [[cr * cy, sr * cy], '#ff453a'],
       [[cr * sy * sp - sr * cp, sr * sy * sp + cr * cp], '#30d158'],
       [[cr * sy * cp + sr * sp, sr * sy * cp - cr * sp], '#0a84ff'],
     ];
 
-    c.save();
-    c.globalAlpha = 0.95;
-    c.lineWidth = 1.6;
-    c.lineCap = 'round';
-    for (const [dir, col] of axes) {
-      const tx = origin.x + dir[0] * len;
-      const ty = origin.y - dir[1] * len;
-      c.strokeStyle = col;
-      c.beginPath();
-      c.moveTo(origin.x, origin.y);
-      c.lineTo(tx, ty);
-      c.stroke();
+    ctx.save();
+    ctx.globalAlpha = 0.95;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < axes.length; i++) {
+      const [dir, col] = axes[i];
+      const tx = origin.x + dir[0] * arm;
+      const ty = origin.y - dir[1] * arm;
+      ctx.strokeStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(origin.x, origin.y);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
 
-      c.fillStyle = col;
-      c.beginPath();
-      c.arc(tx, ty, 1.7, 0, Math.PI * 2);
-      c.fill();
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 1.7, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    c.fillStyle = 'rgba(255,255,255,0.9)';
-    c.beginPath();
-    c.arc(origin.x, origin.y, 2.2, 0, Math.PI * 2);
-    c.fill();
-    c.restore();
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.arc(origin.x, origin.y, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 }
 
 function hexAlpha(hex, a) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
-  if (!m) return `rgba(255,255,255,${a})`;
-  const n = parseInt(m[1], 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  const hit = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!hit) return `rgba(255,255,255,${a})`;
+  const rgb = parseInt(hit[1], 16);
+  const r = (rgb >> 16) & 255;
+  const g = (rgb >> 8) & 255;
+  const b = rgb & 255;
+  return `rgba(${r},${g},${b},${a})`;
 }
