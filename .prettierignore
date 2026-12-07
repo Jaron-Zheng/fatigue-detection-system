@@ -1,0 +1,6 @@
+node_modules/
+web/vendor/
+docs/
+*.md
+package-lock.json
+一键启动.bat

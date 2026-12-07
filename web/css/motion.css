@@ -1,0 +1,178 @@
+/* JS 挂了 .has-motion 才触发隐藏，防止脚本失败整页空白 */
+@media (prefers-reduced-motion: no-preference) {
+  .has-motion [data-reveal] {
+    opacity: 0;
+    transform: translateY(var(--reveal-shift, 22px));
+    will-change: opacity, transform;
+    transition: opacity var(--dur-reveal) var(--ease-reveal), transform var(--dur-reveal) var(--ease-reveal);
+    transition-delay: calc(var(--i, 0) * var(--reveal-stagger));
+  }
+  .has-motion [data-reveal].is-inview { opacity: 1; transform: translateY(0); }
+  .has-motion [data-reveal='large'] { transform: translateY(var(--reveal-shift-lg, 36px)); }
+  .has-motion [data-reveal='scale'] { transform: scale(0.97); }
+  .has-motion [data-reveal='scale'].is-inview { transform: scale(1); }
+  .has-motion [data-reveal='fade'] { transform: none; }
+
+  .has-motion [data-reveal='blur'] {
+    opacity: 0;
+    transform: translateY(18px);
+    filter: blur(8px);
+    will-change: opacity, transform, filter;
+    transition: opacity 0.7s var(--ease-reveal), transform 0.7s var(--ease-reveal), filter 0.7s var(--ease-reveal);
+  }
+  .has-motion [data-reveal='blur'].is-inview { opacity: 1; transform: translateY(0); filter: blur(0); }
+
+  .has-motion [data-staggered] {
+    opacity: 0;
+    transform: translateY(16px);
+    will-change: opacity, transform;
+    transition: opacity 0.5s var(--ease-reveal), transform 0.48s var(--ease-reveal);
+    transition-delay: calc(var(--i, 0) * 0.06s);
+  }
+  .has-motion [data-staggered].is-inview { opacity: 1; transform: translateY(0); }
+  .has-motion [data-staggered='fade-only'] { transform: none; }
+}
+
+.view { display: none; }
+.view.active { display: block; }
+
+[data-countup] { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; }
+
+.global-nav {
+  transition: background-color var(--dur-base) var(--ease),
+    color var(--dur-base) var(--ease),
+    border-color var(--dur-base) var(--ease),
+    box-shadow var(--dur-base) var(--ease);
+}
+.global-nav:not(.is-scrolled) {
+  background-color: var(--surface-glass);
+  box-shadow: none;
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+.global-nav.is-scrolled {
+  background-color: var(--surface-glass-strong);
+  box-shadow: var(--sh-nav);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card.interactive:not(.no-hover):active { transform: scale(0.99); }
+
+  .pill, .btn, button[class*='pill'] {
+    transition: transform var(--dur-fast) var(--ease-spring),
+      background-color var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .pill:active, .btn:active, button[class*='pill']:active {
+    transform: scale(var(--press-scale, 0.96));
+    transition-duration: var(--dur-press);
+  }
+
+  .gn-icon, .btn-icon { transition: transform var(--dur-fast) var(--ease-spring), opacity var(--dur-base) var(--ease); }
+  .gn-icon:active, .btn-icon:active { transform: scale(0.88); }
+
+  .btn-hero-ghost svg { transition: transform var(--dur-fast) var(--ease); }
+  .btn-hero-ghost:active svg { transform: translateX(3px); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vision-product .hud-lane { animation: hudLaneFlow 1.4s linear infinite; }
+  @keyframes hudLaneFlow { to { stroke-dashoffset: -24; } }
+
+  .vision-product .hud-scan { animation: hudScanFlow 2s linear infinite; }
+  @keyframes hudScanFlow { to { stroke-dashoffset: -26; } }
+
+  .vision-product .hud-gauge-bar { animation: hudGaugeDraw 1.1s var(--ease-reveal) 0.25s both; }
+  @keyframes hudGaugeDraw {
+    from { stroke-dashoffset: 276; }
+    to { stroke-dashoffset: 254; }
+  }
+
+  .vision-product .hud-dot-ok { animation: hudDotBreath 2.4s var(--ease) infinite; }
+  @keyframes hudDotBreath {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .alarm-pulse { position: relative; }
+  .alarm-pulse::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    border: 2px solid rgba(var(--glow-danger), 0.4);
+    border-radius: inherit;
+    pointer-events: none;
+    animation: alarmPulse 2s var(--ease) infinite;
+  }
+  @keyframes alarmPulse {
+    0% { opacity: 0.8; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1.15); }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sheet.open { animation: sheetSlideIn var(--dur-slow) var(--ease-drawer) both; }
+  @keyframes sheetSlideIn {
+    from { visibility: visible; transform: translateX(100%); }
+    to { visibility: visible; transform: translateX(0); }
+  }
+
+  .sheet.was-open:not(.open) { animation: sheetSlideOut var(--dur-base) var(--ease) both; }
+  @keyframes sheetSlideOut {
+    from { visibility: visible; transform: translateX(0); }
+    to { visibility: hidden; transform: translateX(100%); }
+  }
+
+  .sheet-backdrop.open { transition: opacity var(--dur-base) var(--ease); }
+  .sheet-backdrop.was-open:not(.open) { opacity: 0; transition: opacity var(--dur-base) var(--ease) 0.1s; }
+}
+
+/* 减弱动效时取消 keyframes 滑入 */
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    transform: translateX(100%);
+    transition: transform var(--dur-base) linear, visibility 0s linear var(--dur-base);
+  }
+  .sheet.open {
+    visibility: visible;
+    transform: none;
+    animation: none;
+    transition: transform var(--dur-base) linear, visibility 0s;
+  }
+  .sheet.was-open:not(.open) { animation: none; }
+  .sheet-backdrop { transition: opacity var(--dur-base) linear; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .level-chip { transition: background-color var(--dur-base) var(--ease), color var(--dur-base) var(--ease); }
+
+  .gauge .bar { transition: stroke-dashoffset 0.5s var(--ease-reveal), stroke var(--dur-base) var(--ease); }
+  .gauge-num { transition: color var(--dur-base) var(--ease); }
+
+  .dist-seg { transition: flex-basis var(--dur-slow) var(--ease-reveal), background-color var(--dur-base) var(--ease); }
+
+  .progress-bar { position: relative; overflow: hidden; }
+  .progress-bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.3) 50%, transparent 100%);
+    transform: translateX(-100%);
+    animation: progressShine 1.6s var(--ease) infinite;
+  }
+  @keyframes progressShine { to { transform: translateX(100%); } }
+
+  .calib-ring .bar { animation: calibPulse 2s var(--ease) infinite; }
+  @keyframes calibPulse {
+    0%, 100% { filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.3)); }
+    50% { filter: drop-shadow(0 0 12px rgba(var(--accent-rgb), 0.55)); }
+  }
+}
