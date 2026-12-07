@@ -1,10 +1,11 @@
-// 历史遗留，key 别改
+// 全局默认参数、用户配置持久化与安全范围钳制
+// 老版本沿用下来的存储键，别动
 const CFG_KEY = 'fatigue.config.v1';
 
-// PERCLOS 按帧采样，帧率再低就失真了
+// 低于这个帧率 PERCLOS 误差会明显放大
 export const MIN_CAPTURE_FPS = 8;
 
-// 线上 fusion 和离线 analysis 共用这一组界限，别在别处再写死
+// fusion 和 analysis 两边共用，别再单独写死数值
 export const PERCLOS_MU_LO = 0.06;
 export const PERCLOS_MU_HI = 0.32;
 
@@ -22,7 +23,7 @@ export const CONFIG = {
     maxWaitSec: 45,
     minSamples: 30,
     earCloseRatio: 0.72,
-    earOpenRatio: 0.80, // 比闭眼系数高一点，留滞回防抖
+    earOpenRatio: 0.8, // 比闭眼系数高一点，留滞回防抖
     marOpenDelta: 0.25,
     fallback: { earClose: 0.21, earOpen: 0.25, marOpen: 0.55 },
     minEarBaseline: 0.12,
@@ -35,7 +36,7 @@ export const CONFIG = {
     maxCenterOffset: 0.34,
     maxYawDeg: 38,
     maxRollDeg: 28,
-    semanticOpenVeto: 0.40, // 闭眼态下 blendshape 低于它强制判睁眼
+    semanticOpenVeto: 0.4, // 闭眼态下 blendshape 低于它强制判睁眼
     gateFatigueJudgement: true,
     warnAfterMs: 1500,
     lightingEnabled: true,
@@ -102,7 +103,11 @@ export const CONFIG = {
     byLevel: {
       awake: { beep: null, speak: null, cooldownMs: 0 },
       mild: { beep: { freq: 660, times: 1, gain: 0.16 }, speak: '检测到轻度疲劳，建议开窗通风', cooldownMs: 25000 },
-      moderate: { beep: { freq: 880, times: 2, gain: 0.24 }, speak: '检测到中度疲劳，请尽快找服务区休息', cooldownMs: 15000 },
+      moderate: {
+        beep: { freq: 880, times: 2, gain: 0.24 },
+        speak: '检测到中度疲劳，请尽快找服务区休息',
+        cooldownMs: 15000,
+      },
       severe: { beep: { freq: 1150, times: 4, gain: 0.34 }, speak: '检测到重度疲劳，请立即停车休息', cooldownMs: 8000 },
     },
     speechEnabled: true,
@@ -139,27 +144,31 @@ function isUnsafeKey(k) {
   return k === '__proto__' || k === 'constructor' || k === 'prototype';
 }
 
-function isPlainObject(v) {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-  const proto = Object.getPrototypeOf(v);
+function isPlainObject(val) {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
+  const proto = Object.getPrototypeOf(val);
   return proto === Object.prototype || proto === null;
 }
 
-/** @param {{ getItem(key: string): string | null }} [storage] */
+/**
+ * 从本地存储载入用户覆盖项并合并进 CONFIG，越界数值会自动钳制
+ * @param {{ getItem(key: string): string | null }} [storage]
+ */
 export function loadUserConfig(storage = globalThis.localStorage) {
   try {
-    const raw = storage && storage.getItem(CFG_KEY);
+    const raw = storage ? storage.getItem(CFG_KEY) : null;
     if (!raw) return;
-    const data = JSON.parse(raw);
-    if (isPlainObject(data)) mergeInto(CONFIG, data);
+    const parsed = JSON.parse(raw);
+    if (isPlainObject(parsed)) mergeInto(CONFIG, parsed);
   } catch {
-    // 本地存脏了直接忽略
+    // 坏 JSON 直接跳过，用默认值兜底
   }
 }
 
+// 只存用户调得动的那几组配置，采集和评测参数不落盘
 export function saveUserConfig() {
   try {
-    const payload = {
+    const snapshot = {
       calibration: CONFIG.calibration,
       window: CONFIG.window,
       event: CONFIG.event,
@@ -167,12 +176,13 @@ export function saveUserConfig() {
       alarm: CONFIG.alarm,
       render: CONFIG.render,
     };
-    localStorage.setItem(CFG_KEY, JSON.stringify(payload));
+    localStorage.setItem(CFG_KEY, JSON.stringify(snapshot));
   } catch {
-    // 隐私模式写不进去算了
+    // 无痕模式下写不进去就忽略
   }
 }
 
+/** 恢复默认参数并清掉本地缓存 */
 export function resetConfig() {
   mergeInto(CONFIG, DEFAULT_CONFIG);
   try {
@@ -182,22 +192,30 @@ export function resetConfig() {
   }
 }
 
-function mergeInto(dst, src, prefix = '') {
-  if (!isPlainObject(dst) || !isPlainObject(src)) return;
-  for (const k of Object.keys(src)) {
-    if (!Object.prototype.hasOwnProperty.call(dst, k) || isUnsafeKey(k)) continue;
-    const cur = dst[k];
-    const next = src[k];
-    const path = prefix ? `${prefix}.${k}` : k;
-    if (isPlainObject(cur)) {
-      if (isPlainObject(next)) mergeInto(cur, next, path);
-    } else if (Array.isArray(cur)) {
-      // 数组整块替换，简单验下结构免得把 levels 搞坏
-      if (Array.isArray(next) && next.every((it) => isPlainObject(it) && it.key != null && typeof it.label === 'string')) {
-        dst[k] = next;
+// 按目标对象已有键做白名单深合并，丢弃未知字段和 NaN/Infinity
+function mergeInto(target, source, prefix = '') {
+  if (!isPlainObject(target) || !isPlainObject(source)) return;
+  const keys = Object.keys(source);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (!Object.prototype.hasOwnProperty.call(target, key) || isUnsafeKey(key)) continue;
+    const oldVal = target[key];
+    const newVal = source[key];
+    const fullPath = prefix ? `${prefix}.${key}` : key;
+    if (isPlainObject(oldVal)) {
+      if (isPlainObject(newVal)) mergeInto(oldVal, newVal, fullPath);
+    } else if (Array.isArray(oldVal)) {
+      // 数组整体覆盖，粗查一下字段防止把 levels 弄残
+      const valid =
+        Array.isArray(newVal) &&
+        newVal.every((item) => isPlainObject(item) && item.key != null && typeof item.label === 'string');
+      if (valid) target[key] = newVal;
+    } else if (typeof oldVal === typeof newVal) {
+      if (typeof newVal === 'number') {
+        if (Number.isFinite(newVal)) target[key] = clampNum(fullPath, newVal);
+      } else {
+        target[key] = newVal;
       }
-    } else if (typeof cur === typeof next && (typeof next !== 'number' || Number.isFinite(next))) {
-      dst[k] = typeof next === 'number' ? clampNum(path, next) : next;
     }
   }
 }
@@ -257,26 +275,28 @@ const LIMITS = {
   'evaluation.calibSec': { min: 0, max: 60 },
 };
 
-function clampNum(path, v) {
-  const lim = matchLimit(path);
-  if (!lim) return v;
-  if (v < lim.min) return lim.min;
-  return v > lim.max ? lim.max : v;
+function clampNum(path, val) {
+  const limit = matchLimit(path);
+  if (!limit) return val;
+  if (val < limit.min) return limit.min;
+  return val > limit.max ? limit.max : val;
 }
 
 function matchLimit(path) {
-  const arr = path.split('.');
-  for (const [pat, lim] of Object.entries(LIMITS)) {
-    const segs = pat.split('.');
-    if (segs.length !== arr.length) continue;
-    let ok = true;
-    for (let i = 0; i < segs.length; i++) {
-      if (segs[i] !== '*' && segs[i] !== arr[i]) {
-        ok = false;
+  const parts = path.split('.');
+  const entries = Object.entries(LIMITS);
+  for (let i = 0; i < entries.length; i++) {
+    const [pattern, limit] = entries[i];
+    const segments = pattern.split('.');
+    if (segments.length !== parts.length) continue;
+    let matched = true;
+    for (let j = 0; j < segments.length; j++) {
+      if (segments[j] !== '*' && segments[j] !== parts[j]) {
+        matched = false;
         break;
       }
     }
-    if (ok) return lim;
+    if (matched) return limit;
   }
   return undefined;
 }

@@ -1,3 +1,4 @@
+// 应用入口，负责串起摄像头/模拟源、单帧推理链路、状态机与各视图模块
 import { CONFIG, loadUserConfig } from './config.js';
 import { $, setText, setAttr } from './util/dom.js';
 import { TimeWindow } from './util/ring-buffer.js';
@@ -46,7 +47,7 @@ import { installTestHooks } from './test-hooks.js';
 
 class App {
   constructor() {
-    // 先把本地配置读出来，下面一圈初始化都吃 CONFIG
+    // 必须先载入本地配置，后续模块构造时会读 CONFIG
     loadUserConfig();
 
     this.sm = new SessionStateMachine();
@@ -165,7 +166,7 @@ class App {
     this.alarm.onVisualAlarm = (lv) => this.alarmUi.flash(lv);
     this.alarm.onRecovery = (ev) => this.alarmUi.notifyRecovery(ev);
 
-    // 采样只存在内存里，跑着检测时防误关标签页
+    // 采样只放内存，跑检测时弹窗拦一下误关标签页
     window.addEventListener('beforeunload', (ev) => {
       if (!this.sm.is(SessionState.RUNNING, SessionState.CALIBRATING, SessionState.PAUSED)) return;
       ev.preventDefault();
@@ -178,37 +179,38 @@ class App {
       const { runPreflight, preflightSummaryLabel } = await import('./core/preflight.js');
       this.preflight = await runPreflight();
 
-      const ul = $('#preflightList');
-      if (!ul) return;
-      const stMap = { ok: '正常', warn: '降级', fail: '异常' };
-      const frag = [];
-      for (const item of this.preflight.items) {
+      const listEl = $('#preflightList');
+      if (!listEl) return;
+      const statusLabels = { ok: '正常', warn: '降级', fail: '异常' };
+      const nodes = [];
+      for (let i = 0; i < this.preflight.items.length; i++) {
+        const item = this.preflight.items[i];
         const li = document.createElement('li');
         li.className = 'preflight-item';
         li.dataset.status = item.status;
 
         const dot = document.createElement('span');
         dot.className = 'preflight-dot';
-        const lbl = document.createElement('span');
-        lbl.className = 'preflight-label';
-        lbl.textContent = item.label;
-        const st = document.createElement('span');
-        st.className = 'preflight-status';
-        st.textContent = stMap[item.status];
-        const detail = document.createElement('span');
-        detail.className = 'preflight-detail';
-        detail.textContent = item.detail;
+        const labelEl = document.createElement('span');
+        labelEl.className = 'preflight-label';
+        labelEl.textContent = item.label;
+        const statusEl = document.createElement('span');
+        statusEl.className = 'preflight-status';
+        statusEl.textContent = statusLabels[item.status];
+        const detailEl = document.createElement('span');
+        detailEl.className = 'preflight-detail';
+        detailEl.textContent = item.detail;
 
-        li.append(dot, lbl, st, detail);
-        frag.push(li);
+        li.append(dot, labelEl, statusEl, detailEl);
+        nodes.push(li);
       }
-      ul.replaceChildren(...frag);
+      listEl.replaceChildren(...nodes);
 
-      const h = $('#preflightTitle');
-      if (h) h.textContent = `启动自检 · ${preflightSummaryLabel(this.preflight.summary)}`;
+      const titleEl = $('#preflightTitle');
+      if (titleEl) titleEl.textContent = `启动自检 · ${preflightSummaryLabel(this.preflight.summary)}`;
     } catch (err) {
-      const ul = $('#preflightList');
-      if (ul) ul.textContent = `自检未完成：${String(err && err.message ? err.message : err)}`;
+      const listEl = $('#preflightList');
+      if (listEl) listEl.textContent = `自检未完成：${String(err && err.message ? err.message : err)}`;
     }
   }
 
@@ -251,7 +253,7 @@ class App {
     }
     if (this.sm.is(SessionState.PAUSED)) {
       this.router.gotoView('viewWork');
-      toast('检测处于暂停状态', '已回到工作台；点「继续」恢复检测，或先结束再重新开始', 'info', 3600);
+      toast('检测处于暂停状态', '已回到工作台；点“继续”恢复检测，或先结束再重新开始', 'info', 3600);
       return;
     }
 
@@ -262,12 +264,13 @@ class App {
     if (!this.sm.send(SessionEvent.START)) return;
 
     this.startAbort = false;
-    // 跨 await 回来核对序号，防止上一轮未完成的启动把新一轮冲掉
+    // await 回来对一遍序号，免得旧启动流程晚返回把新会话盖掉
     const seq = ++this._seq;
     this.router.switchView('viewWork');
     this.stage.showBoot();
     this.dash.setStatus('正在初始化', 'var(--warn)', true);
 
+    // 等完模型再 unlock 会丢掉点击手势，AudioContext 容易被浏览器挂起
     await this.alarm.unlock();
     if (this._isAborted(seq)) return;
 
@@ -275,8 +278,9 @@ class App {
       if (this.simulate) {
         this.deviceInfo = { label: '模拟驾驶员（合成特征）', width: 0, height: 0 };
       } else {
-        // 先起摄像头再并着拉引擎，省得模型加载完后用户手势过期被拦播放
+        // 趁用户点击手势还没过期先把摄像头拉起来，和引擎加载并行
         const camJob = this._openCam();
+        // 先挂空 catch，防止引擎先报错时控制台冒 unhandledrejection
         camJob.catch(() => {});
 
         try {
@@ -287,12 +291,13 @@ class App {
         }
         if (this._isAborted(seq)) return;
 
-        let tid = null;
+        // 引擎已就绪后单独给摄像头留 40s 兜底，避免权限弹窗或驱动卡死一直转圈
+        let timeoutId = null;
         try {
           await Promise.race([
             camJob,
             new Promise((_, reject) => {
-              tid = setTimeout(() => {
+              timeoutId = setTimeout(() => {
                 reject(
                   new Error(
                     '摄像头启动超时（引擎已就绪，等待摄像头 40 秒无响应）。' +
@@ -303,7 +308,7 @@ class App {
             }),
           ]);
         } finally {
-          if (tid !== null) clearTimeout(tid);
+          if (timeoutId !== null) clearTimeout(timeoutId);
         }
         if (this._isAborted(seq)) return;
       }
@@ -373,6 +378,7 @@ class App {
       toast('当前无法重新校准', '重新校准只在检测进行中或暂停时可用', 'info', 3200);
       return;
     }
+    // 重新校准相当于开启新基准，顺手清掉旧滑窗与时间轴免得前后口径混在一起
     this.indicators.reset();
     this.fusion.reset();
     this.alarm.reset();
@@ -436,7 +442,7 @@ class App {
     setSimulate(this, on, startStage);
   }
 
-  // 主循环每帧入口：取特征 -> 标定或检测 -> 算指标/融合打分 -> 报警与画面刷新
+  // 单帧主链路: 特征提取 -> 标定/检测 -> 滑窗指标与融合 -> 报警和界面刷新
   _tick(now) {
     this.lastFrameAt = now;
     this.presenter.trackFps(now);
@@ -447,14 +453,14 @@ class App {
     if (this.simulate) {
       feat = this.sim.frame(now);
     } else {
-      const det = this.engine.detect(this.video, now);
-      if (!det) {
+      const detection = this.engine.detect(this.video, now);
+      if (!detection) {
         this._watchStall(now);
         return;
       }
       this._wd.lastInferAt = now;
       this._watchDark(now);
-      feat = this.extractor.extract(det, now, aspect);
+      feat = this.extractor.extract(detection, now, aspect);
     }
     this.lastFeat = feat;
 
@@ -467,53 +473,57 @@ class App {
     }
     if (this.state !== SessionState.RUNNING) return;
 
-    let qual = null;
-    if (!this.simulate && feat.ok) {
-      qual = {
-        face: evaluateFaceQuality(feat.landmarks, aspect, feat, this.calib),
-        lighting: this.lighting.evaluate(this.video, now),
-      };
+    const quality =
+      !this.simulate && feat.ok
+        ? {
+            face: evaluateFaceQuality(feat.landmarks, aspect, feat, this.calib),
+            lighting: this.lighting.evaluate(this.video, now),
+          }
+        : null;
+
+    // 更新 PERCLOS / 眨眼 / 哈欠 / 点头窗口并算融合分
+    const indicators = this.indicators.update(feat, this.calib, quality);
+    const fusion = this.fusion.evaluate(indicators);
+    this.indicators.pushScore(now, fusion.score);
+    this.rawWin.push(now, fusion.raw);
+    this.lastInd = indicators;
+    this.lastFusion = fusion;
+
+    const newEvents = this.indicators.drainNewEvents();
+    if (newEvents.length > 0) {
+      this.recorder.addEvents(newEvents);
+      this.timeline.add(newEvents);
     }
 
-    // 算滑窗指标（PERCLOS / 眨眼 / 哈欠 / 点头）并做多特征加权融合
-    const ind = this.indicators.update(feat, this.calib, qual);
-    const fus = this.fusion.evaluate(ind, this.calib);
-    this.indicators.pushScore(now, fus.score);
-    this.rawWin.push(now, fus.raw);
-    this.lastInd = ind;
-    this.lastFusion = fus;
-
-    const evs = this.indicators.drainNewEvents();
-    if (evs.length) {
-      this.recorder.addEvents(evs);
-      this.timeline.add(evs);
+    const reasonTag = fusion.override === 'critical_closure' ? '持续闭眼' : '';
+    const alarmEvent = this.alarm.update(fusion.level, now, reasonTag);
+    if (alarmEvent) {
+      this.recorder.addEvent(alarmEvent);
+      this.timeline.add([alarmEvent]);
+      if (alarmEvent.type !== 'recovery' && !alarmEvent.suppressed) {
+        this.alarmUi.notify(fusion.level, fusion, alarmEvent);
+      }
     }
 
-    const al = this.alarm.update(fus.level, now, fus.override === 'critical_closure' ? '持续闭眼' : '');
-    if (al) {
-      this.recorder.addEvent(al);
-      this.timeline.add([al]);
-      if (al.type !== 'recovery' && !al.suppressed) this.alarmUi.notify(fus.level, fus, al);
-    }
-
-    this.recorder.sample(ind, fus, feat);
-    this.presenter.present(feat, ind, fus, now);
+    this.recorder.sample(indicators, fusion, feat);
+    this.presenter.present(feat, indicators, fusion, now);
   }
 
-  // 超过 4 秒没出推理结果时，尝试拉起播放或从 GPU 切回 CPU
+  // 4 秒没推理结果就检查是不是视频被暂停了，或者该把 GPU 降成 CPU
   _watchStall(now) {
-    const w = this._wd;
-    if (!w.lastInferAt) w.lastInferAt = now;
-    if (now - w.lastInferAt < 4000) return;
+    const watch = this._wd;
+    if (!watch.lastInferAt) watch.lastInferAt = now;
+    if (now - watch.lastInferAt < 4000) return;
 
-    const v = this.video;
+    const video = this.video;
     const cam = this.camera;
 
-    if (v && v.srcObject && v.paused && cam && now - w.lastPlayFixAt > 3000) {
-      w.lastPlayFixAt = now;
+    // 4 秒后若仍在失败，先补救暂停态、再提示 mute，最后才降级 CPU
+    if (video && video.srcObject && video.paused && cam && now - watch.lastPlayFixAt > 3000) {
+      watch.lastPlayFixAt = now;
       cam.ensurePlaying(2).then(
         () => {
-          w.lastInferAt = performance.now();
+          watch.lastInferAt = performance.now();
           toast('画面已恢复播放', '刚才浏览器暂停了摄像头画面，系统已自动恢复', 'info', 2600);
         },
         (err) => {
@@ -521,7 +531,7 @@ class App {
           failStart(
             this,
             new Error(
-              '摄像头已授权，但浏览器拒绝播放画面（常见于 iPhone 低电量模式或浏览器自动播放限制）。请点击「重试」。',
+              '摄像头已授权，但浏览器拒绝播放画面（常见于 iPhone 低电量模式或浏览器自动播放限制）。请点击“重试”。',
               { cause: err }
             )
           );
@@ -530,8 +540,8 @@ class App {
       return;
     }
 
-    if (cam && cam.stream && !cam.healthy && now - w.mutedWarnedAt > 15000) {
-      w.mutedWarnedAt = now;
+    if (cam && cam.stream && !cam.healthy && now - watch.mutedWarnedAt > 15000) {
+      watch.mutedWarnedAt = now;
       toastWarn(
         '摄像头暂时没有画面',
         '设备可能被其他应用占用、隐私挡板关闭或系统暂停了供帧。若持续无画面，请在设置中切换摄像头。',
@@ -539,16 +549,12 @@ class App {
       );
     }
 
-    if (!w.cpuFallbackDone && this.engine.consecutiveFailures >= 20 && this.engine.delegate !== 'CPU') {
-      w.cpuFallbackDone = true;
+    if (!watch.cpuFallbackDone && this.engine.consecutiveFailures >= 20 && this.engine.delegate !== 'CPU') {
+      watch.cpuFallbackDone = true;
       this.engine.fallbackToCpu().then((ok) => {
         if (ok) {
-          w.lastInferAt = performance.now();
-          toastWarn(
-            '已切换为 CPU 推理',
-            '当前显卡的 GPU 推理持续失败，系统已自动改用 CPU 模式（帧率可能略降）',
-            5200
-          );
+          watch.lastInferAt = performance.now();
+          toastWarn('已切换为 CPU 推理', '当前显卡的 GPU 推理持续失败，系统已自动改用 CPU 模式（帧率可能略降）', 5200);
           this.dash.updateEngineInfo({ avgMs: this.engine.avgInferMs, delegate: 'CPU' });
         } else if (this.sm.is(SessionState.CALIBRATING, SessionState.RUNNING)) {
           failStart(
@@ -560,16 +566,17 @@ class App {
     }
   }
 
-  // 连续几帧又黑又没对比度，提示镜头遮挡或选到了红外摄像头
+  // 连续多帧发黑且几乎无对比度，多半是盖了挡板或者误选了红外镜头
   _watchDark(now) {
-    const w = this._wd;
-    const lt = this.lighting.evaluate(this.video, now);
-    if (!lt || lt.valid === null || w.lastLightAt === this.lighting.lastAt) return;
-    w.lastLightAt = this.lighting.lastAt;
+    const watch = this._wd;
+    const lighting = this.lighting.evaluate(this.video, now);
+    // LightingMonitor 按间隔节流，同一批采样别重复累加
+    if (!lighting || lighting.valid === null || watch.lastLightAt === this.lighting.lastAt) return;
+    watch.lastLightAt = this.lighting.lastAt;
 
-    w.darkFrames = lt.average < 8 && lt.contrast < 6 ? w.darkFrames + 1 : 0;
-    if (w.darkFrames >= 4 && now - w.darkWarnedAt > 30000) {
-      w.darkWarnedAt = now;
+    watch.darkFrames = lighting.average < 8 && lighting.contrast < 6 ? watch.darkFrames + 1 : 0;
+    if (watch.darkFrames >= 4 && now - watch.darkWarnedAt > 30000) {
+      watch.darkWarnedAt = now;
       this.dash.setStatus('画面全黑', 'var(--warn)', true);
       toastWarn(
         '摄像头画面全黑',
@@ -581,7 +588,7 @@ class App {
 
   _onTrackLost(err) {
     if (this.simulate) return;
-    // 样本够了就直接收成报告，别白丢数据
+    // 已有一定样本就直接收尾出报告，别白跑一趟
     if (this.sm.is(SessionState.RUNNING, SessionState.PAUSED) && this.recorder.samples.length > 30) {
       toastWarn('摄像头连接已断开', '本次检测已提前结束并生成报告', 6000);
       stopSession(this);
@@ -602,6 +609,7 @@ class App {
     }
 
     if (!this.sm.send(SessionEvent.CALIBRATION_DONE, { calibration: res })) return;
+    // 注意 timeline record 要插在 _beginRunning() 之后，否则会被里面的 clear() 清掉
     this.stage.showCalibrated();
     this._beginRunning();
     this.timeline.add([
@@ -627,6 +635,7 @@ function makeWatch() {
   };
 }
 
+// 支持地址栏 ?demo=1 / mild / moderate 直接免摄像头进演示
 function checkDemoQuery(inst) {
   const arg = new URLSearchParams(location.search).get('demo');
   if (!arg) return;
@@ -638,25 +647,26 @@ function checkDemoQuery(inst) {
   inst.start(true);
 }
 
+// 按 ?pwa=1/0 控制 Service Worker，默认不启用免得本地调试被缓存拖住
 async function initPwa() {
   if (!('serviceWorker' in navigator)) return;
-  const qs = new URLSearchParams(location.search);
+  const query = new URLSearchParams(location.search);
 
   try {
-    if (qs.get('pwa') === '0') {
+    if (query.get('pwa') === '0') {
       localStorage.removeItem('fatigue.pwa');
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((r) => r.unregister()));
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(registrations.map((r) => r.unregister()));
       if ('caches' in window) {
         const names = await caches.keys();
         for (const name of names) await caches.delete(name);
       }
-      console.log('[PWA] 已注销 Service Worker 并清空缓存（开发模式）');
+      console.log('[PWA] 已注销离线缓存服务并清理缓存');
       return;
     }
 
-    const turningOn = qs.get('pwa') === '1';
-    if (turningOn) localStorage.setItem('fatigue.pwa', '1');
+    const turnOn = query.get('pwa') === '1';
+    if (turnOn) localStorage.setItem('fatigue.pwa', '1');
     if (localStorage.getItem('fatigue.pwa') !== '1') return;
 
     const showReady = (extra) => {
@@ -675,29 +685,29 @@ async function initPwa() {
       );
     };
 
-    let sent = false;
+    let notified = false;
     navigator.serviceWorker.addEventListener('message', (ev) => {
-      const m = ev.data || {};
-      if (m.type === 'SW_READY' && turningOn && !sent) {
-        sent = true;
-        showReady(m.precached ? `${m.precached} 个文件` : '');
+      const msg = ev.data || {};
+      if (msg.type === 'SW_READY' && turnOn && !notified) {
+        notified = true;
+        showReady(msg.precached ? `${msg.precached} 个文件` : '');
       }
     });
 
-    if (turningOn) {
+    if (turnOn) {
       toast('正在准备离线资源…', '首页与全部源码将写入本地缓存，完成后会再次提示。', 'info', 4000);
     }
 
     const reg = await navigator.serviceWorker.register('./sw.js');
-    console.log('[PWA] Service Worker 已注册（演示/离线模式）', reg.scope);
+    console.log('[PWA] 离线缓存服务已注册:', reg.scope);
 
-    const watchSw = (sw) => {
-      if (!sw) return;
-      sw.addEventListener('statechange', () => {
-        if (sw.state === 'activated' && turningOn && !sent) {
-          sent = true;
+    const watchSw = (worker) => {
+      if (!worker) return;
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'activated' && turnOn && !notified) {
+          notified = true;
           showReady('');
-        } else if (sw.state === 'redundant' && !navigator.serviceWorker.controller) {
+        } else if (worker.state === 'redundant' && !navigator.serviceWorker.controller) {
           showErr();
         }
       });
@@ -706,14 +716,19 @@ async function initPwa() {
     watchSw(reg.installing);
     reg.addEventListener('updatefound', () => watchSw(reg.installing));
 
-    if (turningOn && reg.active && !reg.installing && !reg.waiting && !sent) {
-      sent = true;
+    // SW 之前已经激活过时不会再触发 statechange，这里补一次提示
+    if (turnOn && reg.active && !reg.installing && !reg.waiting && !notified) {
+      notified = true;
       showReady('');
     }
   } catch (err) {
-    console.warn('[PWA] Service Worker 注册失败（不影响正常使用）:', err);
-    if (qs.get('pwa') === '1') {
-      toastWarn('离线模式开启失败', 'Service Worker 注册被浏览器拒绝（需 https 或 localhost）。不影响正常在线使用。', 8000);
+    console.warn('[PWA] 离线缓存服务注册失败:', err);
+    if (query.get('pwa') === '1') {
+      toastWarn(
+        '离线模式开启失败',
+        'Service Worker 注册被浏览器拒绝（需 https 或 localhost）。不影响正常在线使用。',
+        8000
+      );
     }
   }
 }
@@ -723,8 +738,4 @@ installTestHooks(app, SessionState);
 checkDemoQuery(app);
 initPwa();
 
-console.log(
-  '%c驾驶员疲劳检测系统 %c已就绪 · 全部推理在本地浏览器完成',
-  'font-weight:600;color:#0071e3',
-  'color:#5c5e62'
-);
+console.log('[system] 系统初始化完成（本地浏览器推理）');
