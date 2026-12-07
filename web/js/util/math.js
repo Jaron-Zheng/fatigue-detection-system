@@ -1,3 +1,4 @@
+// 基础数学、统计、隶属度函数、滤波器与欧拉角分解工具
 export const RAD2DEG = 180 / Math.PI;
 export const DEG2RAD = Math.PI / 180;
 
@@ -9,31 +10,36 @@ export function clamp(x, min, max) {
 
 export const lerp = (from, to, t) => from + (to - from) * t;
 
-// landmark 是归一化坐标，x 要乘回宽高比不然测出来是扁的
+// 关键点坐标是 [0,1] 归一化的，x 得乘宽高比还原比例
 export function dist2(p, q, aspect = 1) {
-  return Math.hypot((p.x - q.x) * aspect, p.y - q.y);
+  const dx = (p.x - q.x) * aspect;
+  const dy = p.y - q.y;
+  return Math.hypot(dx, dy);
 }
 
 export const dist3 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, (p.z || 0) - (q.z || 0));
 
 export function mean(values) {
   if (!values.length) return 0;
-  let s = 0;
-  for (const v of values) s += v;
-  return s / values.length;
+  let acc = 0;
+  for (let i = 0; i < values.length; i++) acc += values[i];
+  return acc / values.length;
 }
 
+// 样本标准差（n-1 分母），样本不足 2 个直接给 0
 export function stdev(values, knownMean = null) {
-  if (values.length < 2) return 0;
-  const avg = knownMean === null ? mean(values) : knownMean;
-  let sum = 0;
-  for (let i = 0; i < values.length; i++) {
-    const d = values[i] - avg;
-    sum += d * d;
+  const n = values.length;
+  if (n < 2) return 0;
+  const mu = knownMean === null ? mean(values) : knownMean;
+  let sumSq = 0;
+  for (const val of values) {
+    const diff = val - mu;
+    sumSq += diff * diff;
   }
-  return Math.sqrt(sum / (values.length - 1));
+  return Math.sqrt(sumSq / (n - 1));
 }
 
+// 分位数 q ∈ [0, 1]，非整数下标线性插值
 export function percentile(values, q) {
   if (!values.length) return 0;
   const arr = Float64Array.from(values).sort();
@@ -46,6 +52,7 @@ export function percentile(values, q) {
 
 export const median = (values) => percentile(values, 0.5);
 
+/** 线性单调隶属度：<= lo 给 0，>= hi 给 1，非有限数回落 0 */
 export function membership(x, lo, hi) {
   if (!Number.isFinite(x)) return 0;
   if (hi === lo) return x >= hi ? 1 : 0;
@@ -60,12 +67,13 @@ export function membershipS(x, lo, hi) {
   const t = (x - lo) / (hi - lo);
   const k = 6;
   const s = 1 / (1 + Math.exp(-k * (t - 0.5)));
-  // 把 sigmoid 两头残余截掉，重新拉满到 [0, 1]
+  // sigmoid 端点到不了 0 和 1，线性拉回整个区间
   const s0 = 1 / (1 + Math.exp(k * 0.5));
   const s1 = 1 / (1 + Math.exp(-k * 0.5));
   return clamp((s - s0) / (s1 - s0), 0, 1);
 }
 
+// 双侧偏离隶属度：落在 [okLo, okHi] 算 0，超出去往两侧线性拉到 1
 export function membershipTwoSided(x, okLo, okHi, limitLo, limitHi) {
   if (!Number.isFinite(x)) return 0;
   if (x >= okLo && x <= okHi) return 0;
@@ -112,11 +120,15 @@ export class MedianFilter {
   }
 }
 
-// 4x4 列主序，按 Rz(roll)*Ry(yaw)*Rx(pitch) 拆，跟 OpenCV 对齐
+// 列主序 4x4 矩阵，按 Rz*Ry*Rx 分解，和 OpenCV 口径一致
 export function matrixToEuler(mat) {
-  const m00 = mat[0], m10 = mat[1], m20 = mat[2];
-  const m11 = mat[5], m21 = mat[6];
-  const m12 = mat[9], m22 = mat[10];
+  const m00 = mat[0],
+    m10 = mat[1],
+    m20 = mat[2];
+  const m11 = mat[5],
+    m21 = mat[6];
+  const m12 = mat[9],
+    m22 = mat[10];
   const cy = Math.hypot(m00, m10);
   let rx, ry, rz;
   if (cy > 1e-6) {
@@ -124,7 +136,7 @@ export function matrixToEuler(mat) {
     ry = Math.atan2(-m20, cy);
     rz = Math.atan2(m10, m00);
   } else {
-    // 接近万向锁，roll 解不出来直接置 0
+    // 掉进万向锁区间时 roll 没法唯一解，直接归零
     rx = Math.atan2(-m12, m11);
     ry = Math.atan2(-m20, cy);
     rz = 0;
@@ -141,6 +153,7 @@ export function normalizeAngle(angle) {
 
 export const fmt = (num, digits = 2, fallback = '--') => (Number.isFinite(num) ? num.toFixed(digits) : fallback);
 
+// 毫秒转 mm:ss，满一小时补上 hh: 前缀
 export function fmtDuration(ms) {
   if (!Number.isFinite(ms) || ms < 0) return '--';
   const sec = Math.floor(ms / 1000);

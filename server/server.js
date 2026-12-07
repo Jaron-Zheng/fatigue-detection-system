@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// 本地静态文件服务器：仅监听 127.0.0.1，附带安全响应头、路径穿越拦截与 Range 支持
 'use strict';
 
 const fs = require('fs');
@@ -10,6 +11,7 @@ const { spawn } = require('child_process');
 const webDir = path.resolve(__dirname, '..', 'web');
 const datasetDir = getDatasetDir();
 
+// COOP + COEP 打开跨源隔离，MediaPipe WASM 才能启用多线程
 const secHeaders = {
   'Content-Security-Policy': [
     "default-src 'self'",
@@ -31,6 +33,7 @@ const secHeaders = {
   'Referrer-Policy': 'no-referrer',
 };
 
+// 用无原型字典，防止请求类似 .constructor / .toString 后缀命中原型属性
 const mimeTypes = Object.assign(Object.create(null), {
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
@@ -57,6 +60,7 @@ const mimeTypes = Object.assign(Object.create(null), {
   '.md': 'text/markdown; charset=utf-8',
 });
 
+// --dataset-dir 只放行图片与标注 JSON，不暴露目录里的脚本或杂项
 const datasetExts = new Set(['.jpg', '.jpeg', '.png', '.json']);
 
 const sendRes = (res, code, extra, body) => {
@@ -88,25 +92,34 @@ const srv = http.createServer((req, res) => {
     return;
   }
 
-  const fp = resolveWebFile(pathname === '/' ? '/index.html' : pathname);
-  if (!fp) {
+  const target = pathname === '/' ? '/index.html' : pathname;
+  const filePath = resolveWebFile(target);
+  if (!filePath) {
     sendRes(res, 403, { 'Content-Type': 'text/plain; charset=utf-8' }, '403 Forbidden');
     return;
   }
 
-  fs.stat(fp, (err, st) => {
-    if (!err && st.isFile()) {
-      sendFile(req, res, fp, st);
-    } else if (!err && st.isDirectory()) {
-      const idxHtml = path.join(fp, 'index.html');
-      if (fs.existsSync(idxHtml)) {
-        sendFile(req, res, idxHtml, fs.statSync(idxHtml));
-      } else {
-        sendRes(res, 404, { 'Content-Type': 'text/html; charset=utf-8' }, render404(pathname));
-      }
-    } else {
+  fs.stat(filePath, (err, stat) => {
+    if (err) {
       sendRes(res, 404, { 'Content-Type': 'text/html; charset=utf-8' }, render404(pathname));
+      return;
     }
+    if (stat.isFile()) {
+      sendFile(req, res, filePath, stat);
+      return;
+    }
+    if (stat.isDirectory()) {
+      const indexPath = path.join(filePath, 'index.html');
+      fs.stat(indexPath, (idxErr, idxStat) => {
+        if (!idxErr && idxStat.isFile()) {
+          sendFile(req, res, indexPath, idxStat);
+          return;
+        }
+        sendRes(res, 404, { 'Content-Type': 'text/html; charset=utf-8' }, render404(pathname));
+      });
+      return;
+    }
+    sendRes(res, 404, { 'Content-Type': 'text/html; charset=utf-8' }, render404(pathname));
   });
 });
 
@@ -117,16 +130,16 @@ process.on('SIGINT', () => {
 
 startListen(readPort());
 
-// 端口被占顺延试 20 次
-function startListen(port, cnt = 0) {
+// 端口撞车就往后顺延，最多试 20 个
+function startListen(port, tries = 0) {
   const onErr = (err) => {
     srv.removeListener('listening', onUp);
-    if (err.code === 'EADDRINUSE' && cnt < 20) {
-      console.log(`  端口 ${port} 被占用，尝试 ${port + 1} ...`);
-      startListen(port + 1, cnt + 1);
+    if (err.code === 'EADDRINUSE' && tries < 20) {
+      console.log(`端口 ${port} 已被占用，改试 ${port + 1}...`);
+      startListen(port + 1, tries + 1);
       return;
     }
-    console.error('服务器启动失败：', err.message);
+    console.error('服务器启动失败:', err.message);
     process.exit(1);
   };
 
@@ -136,121 +149,131 @@ function startListen(port, cnt = 0) {
     const miss = checkVendor();
 
     console.log('');
-    console.log('  ┌──────────────────────────────────────────────────────┐');
-    console.log('  │   驾驶员疲劳检测系统 · 本地服务已启动                │');
-    console.log('  └──────────────────────────────────────────────────────┘');
-    console.log('');
-    console.log(`   访问地址 : ${url}`);
-    console.log(`   静态根目录: ${webDir}`);
-    console.log(`   Node     : ${process.version}  平台: ${os.platform()} ${os.arch()}`);
+    console.log('[server] 面部多特征融合驾驶员疲劳检测系统本地服务已启动');
+    console.log(`URL: ${url}`);
+    console.log(`Root: ${webDir}`);
+    console.log(`Node: ${process.version} (${os.platform()} ${os.arch()})`);
     if (miss.length > 0) {
-      console.log('');
-      console.log('   [提示] 以下本地推理资源缺失，请先运行: node tools\\fetch-vendor.js');
-      for (const f of miss) {
-        console.log('          - ' + f);
+      console.log('[WARN] 以下本地推理资源缺失，先执行: node tools\\fetch-vendor.js');
+      for (let i = 0; i < miss.length; i++) {
+        console.log('  - ' + miss[i]);
       }
     } else {
-      console.log('   推理资源 : 已本地化，可离线运行 ✓');
+      console.log('本地推理资源: 就绪（支持离线运行）');
     }
-    console.log('');
-    console.log('   按 Ctrl+C 停止服务');
+    console.log('按 Ctrl+C 停止服务');
     console.log('');
 
-    if (!process.argv.includes('--no-open') && process.env.NO_OPEN !== '1') {
+    const skipOpen = process.argv.includes('--no-open') || process.env.NO_OPEN === '1';
+    if (!skipOpen) {
       openUrl(url);
     }
   };
 
+  // 仅绑定本地回环地址，不对外网或局域网暴露端口
   srv.once('error', onErr);
   srv.once('listening', onUp);
   srv.listen(port, '127.0.0.1');
 }
 
-function sendFile(req, res, fp, st) {
-  // vendor 里是大模型和 wasm，缓存一天，业务源码不缓存方便刷新
-  const isVendor = fp.includes(`${path.sep}vendor${path.sep}`);
-  const hdrs = {
-    'Content-Type': getMime(fp),
+function sendFile(req, res, filePath, stat) {
+  // vendor 放的是模型和 wasm，体积大，给一天缓存；页面脚本不缓存省得调试刷不出来
+  const isVendor = filePath.includes(`${path.sep}vendor${path.sep}`);
+  const headers = {
+    'Content-Type': getMime(filePath),
     'Accept-Ranges': 'bytes',
-    'Last-Modified': st.mtime.toUTCString(),
+    'Last-Modified': stat.mtime.toUTCString(),
     'Cache-Control': isVendor ? 'public, max-age=86400' : 'no-store, must-revalidate',
     'X-Content-Type-Options': 'nosniff',
     ...secHeaders,
   };
 
   if (req.headers.range) {
-    const r = parseRange(req.headers.range, st.size);
-    if (r) {
-      if (r.bad) {
-        sendRes(res, 416, { 'Content-Range': `bytes */${st.size}` }, '');
+    const range = parseRange(req.headers.range, stat.size);
+    if (range) {
+      if (range.bad) {
+        sendRes(res, 416, { 'Content-Range': `bytes */${stat.size}` }, '');
         return;
       }
       res.writeHead(206, {
-        ...hdrs,
-        'Content-Range': `bytes ${r.s}-${r.e}/${st.size}`,
-        'Content-Length': r.e - r.s + 1,
+        ...headers,
+        'Content-Range': `bytes ${range.start}-${range.end}/${stat.size}`,
+        'Content-Length': range.end - range.start + 1,
       });
-      if (req.method === 'HEAD') {
-        res.end();
-      } else {
-        fs.createReadStream(fp, { start: r.s, end: r.e }).pipe(res);
-      }
+      if (req.method === 'HEAD') res.end();
+      else pipeFile(res, fs.createReadStream(filePath, { start: range.start, end: range.end }));
       return;
     }
   }
 
-  res.writeHead(200, { ...hdrs, 'Content-Length': st.size });
-  if (req.method === 'HEAD') {
-    res.end();
-  } else {
-    fs.createReadStream(fp).pipe(res);
-  }
+  res.writeHead(200, { ...headers, 'Content-Length': stat.size });
+  if (req.method === 'HEAD') res.end();
+  else pipeFile(res, fs.createReadStream(filePath));
 }
 
-// 评测脚本通过 --dataset-dir 挂上来的只读目录
+function pipeFile(res, stream) {
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      sendRes(res, 500, { 'Content-Type': 'text/plain; charset=utf-8' }, '500 Internal Server Error');
+    } else {
+      res.destroy();
+    }
+  });
+  // 客户端中途断开时主动销毁文件流，免得泄漏句柄
+  res.on('close', () => {
+    if (!res.writableEnded) stream.destroy();
+  });
+  stream.pipe(res);
+}
+
+// 给评测脚本挂 --dataset-dir 用的，只读
 function serveDataset(pathname, req, res) {
-  const deny = (code, txt) => sendRes(res, code, { 'Content-Type': 'text/plain; charset=utf-8' }, txt);
-  const sub = pathname.slice('/dataset/'.length);
-  if (!sub || sub.includes('\0') || sub.includes('\\') || sub.includes('..')) {
-    deny(403, '403 Forbidden');
+  const reject = (code, txt) => sendRes(res, code, { 'Content-Type': 'text/plain; charset=utf-8' }, txt);
+  let rel;
+  try {
+    rel = decodeURIComponent(pathname.slice('/dataset/'.length));
+  } catch {
+    reject(400, '400 Bad Request');
+    return;
+  }
+  if (!rel || rel.includes('\0') || rel.includes('\\') || rel.includes('..')) {
+    reject(403, '403 Forbidden');
     return;
   }
 
-  const fp = path.resolve(datasetDir, '.' + path.posix.normalize('/' + sub));
-  if (fp !== datasetDir && !fp.startsWith(datasetDir + path.sep)) {
-    deny(403, '403 Forbidden');
+  const filePath = path.resolve(datasetDir, '.' + path.posix.normalize('/' + rel));
+  if (filePath !== datasetDir && !filePath.startsWith(datasetDir + path.sep)) {
+    reject(403, '403 Forbidden');
     return;
   }
-  if (!datasetExts.has(path.extname(fp).toLowerCase())) {
-    deny(403, '403 Forbidden');
+  if (!datasetExts.has(path.extname(filePath).toLowerCase())) {
+    reject(403, '403 Forbidden');
     return;
   }
 
-  fs.stat(fp, (err, st) => {
-    if (err || !st.isFile()) {
-      deny(404, '404 Not Found');
+  fs.stat(filePath, (err, stat) => {
+    if (err || !stat.isFile()) {
+      reject(404, '404 Not Found');
       return;
     }
     res.writeHead(200, {
-      'Content-Type': getMime(fp),
-      'Content-Length': st.size,
+      'Content-Type': getMime(filePath),
+      'Content-Length': stat.size,
       'Cache-Control': 'no-store, must-revalidate',
       'X-Content-Type-Options': 'nosniff',
       ...secHeaders,
     });
-    if (req.method === 'HEAD') {
-      res.end();
-    } else {
-      fs.createReadStream(fp).pipe(res);
-    }
+    if (req.method === 'HEAD') res.end();
+    else pipeFile(res, fs.createReadStream(filePath));
   });
 }
 
-// 这里防目录穿越，不能乱改
+// 防路径穿越，改动前先跑 integration-test
 function resolveWebFile(raw) {
   let decoded;
   try {
-    decoded = decodeURIComponent(raw.split('?')[0].split('#')[0]);
+    const clean = raw.split('?')[0].split('#')[0];
+    decoded = decodeURIComponent(clean);
   } catch {
     return null;
   }
@@ -258,35 +281,38 @@ function resolveWebFile(raw) {
     return null;
   }
   if (decoded.endsWith('/')) decoded += 'index.html';
+  // 拼 path.sep 再比前缀，防止 /web2/... 这类兄弟目录绕过检查
   const norm = path.posix.normalize(decoded);
-  const full = path.resolve(webDir, '.' + norm);
-  if (full !== webDir && !full.startsWith(webDir + path.sep)) {
+  const abs = path.resolve(webDir, '.' + norm);
+  if (abs !== webDir && !abs.startsWith(webDir + path.sep)) {
     return null;
   }
-  return full;
+  return abs;
 }
 
-function parseRange(hdr, total) {
-  const m = /^bytes=(\d*)-(\d*)$/.exec(hdr.trim());
-  if (!m) return null;
+// 解析单段 HTTP Range（支持 bytes=a-b、bytes=a- 与后缀 bytes=-N）
+function parseRange(header, total) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match) return null;
 
-  let s = m[1] === '' ? null : parseInt(m[1], 10);
-  let e = m[2] === '' ? null : parseInt(m[2], 10);
+  let start = match[1] === '' ? null : parseInt(match[1], 10);
+  let end = match[2] === '' ? null : parseInt(match[2], 10);
 
-  if (s === null && e !== null) {
-    s = Math.max(0, total - e);
-    e = total - 1;
+  if (start === null && end !== null) {
+    // 后缀范围：取文件末尾 end 字节
+    start = Math.max(0, total - end);
+    end = total - 1;
   } else {
-    if (s === null) s = 0;
-    if (e === null || e >= total) e = total - 1;
+    if (start === null) start = 0;
+    if (end === null || end >= total) end = total - 1;
   }
 
-  if (s > e || s >= total) return { bad: true };
-  return { bad: false, s, e };
+  if (start > end || start >= total) return { bad: true };
+  return { bad: false, start, end };
 }
 
-function getMime(fp) {
-  return mimeTypes[path.extname(fp).toLowerCase()] || 'application/octet-stream';
+function getMime(filePath) {
+  return mimeTypes[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
 }
 
 function escHtml(s) {
@@ -325,40 +351,38 @@ function getDatasetDir() {
   return fs.statSync(dir).isDirectory() ? dir : null;
 }
 
+// 启动时扫一遍关键离线文件，缺了只打告警不阻断服务
 function checkVendor() {
-  const need = [
+  const list = [
     'vendor/tasks-vision/vision_bundle.mjs',
     'vendor/tasks-vision/wasm/vision_wasm_internal.wasm',
     'vendor/models/face_landmarker.task',
   ];
-  const miss = [];
-  for (const rel of need) {
-    const full = path.join(webDir, rel);
-    if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
-      miss.push(rel);
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const abs = path.join(webDir, list[i]);
+    if (!fs.existsSync(abs) || fs.statSync(abs).size === 0) {
+      out.push(list[i]);
     }
   }
-  return miss;
+  return out;
 }
 
 function openUrl(url) {
+  // unref 避免子进程句柄拖住 Node 退出
   try {
-    const opts = { detached: true, stdio: 'ignore' };
-    let cmd;
-    let args;
+    const opt = { detached: true, stdio: 'ignore' };
+    let cmd = 'xdg-open';
+    let args = [url];
     if (process.platform === 'win32') {
       cmd = 'cmd';
       args = ['/c', 'start', '""', url];
-      opts.windowsHide = true;
+      opt.windowsHide = true;
     } else if (process.platform === 'darwin') {
       cmd = 'open';
-      args = [url];
-    } else {
-      cmd = 'xdg-open';
-      args = [url];
     }
-    spawn(cmd, args, opts).unref();
+    spawn(cmd, args, opt).unref();
   } catch {
-    // 浏览器拉不起来就算了，用户自己复制地址打开一样用
+    // 没拉起浏览器也不算致命错误，控制台地址自己贴过去照样开
   }
 }

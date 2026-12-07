@@ -1,38 +1,43 @@
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
+/**
+ * 简易 DOM 节点构造器
+ * 支持 'div#id.a.b' 简写，以及 text/style/dataset/on* 属性
+ */
 export function el(tag, attrs = {}, children = []) {
-  let t = tag;
-  let id = null;
-  const m = t.match(/#([\w-]+)/);
-  if (m) {
-    id = m[1];
-    t = t.replace(m[0], '');
+  let raw = tag;
+  let idVal = null;
+  const hit = raw.match(/#([\w-]+)/);
+  if (hit) {
+    idVal = hit[1];
+    raw = raw.replace(hit[0], '');
   }
-  const segs = t.split('.');
-  const dom = document.createElement(segs.shift() || 'div');
-  if (id) dom.id = id;
-  const cls = segs.filter(Boolean);
-  if (cls.length) dom.className = cls.join(' ');
+  const parts = raw.split('.');
+  const node = document.createElement(parts.shift() || 'div');
+  if (idVal) node.id = idVal;
+  const cls = parts.filter(Boolean);
+  if (cls.length > 0) node.className = cls.join(' ');
 
   for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
-    if (k === 'class') dom.className = [dom.className, v].filter(Boolean).join(' ');
-    else if (k === 'style' && typeof v === 'object') Object.assign(dom.style, v);
-    else if (k === 'text') dom.textContent = v;
-    else if (k === 'html') dom.textContent = String(v); // 故意走 textContent，别改成 innerHTML
-    else if (k.startsWith('on') && typeof v === 'function') dom.addEventListener(k.slice(2).toLowerCase(), v);
-    else if (k === 'dataset' && typeof v === 'object') Object.assign(dom.dataset, v);
-    else dom.setAttribute(k, v === true ? '' : String(v));
+    if (k === 'class') node.className = [node.className, v].filter(Boolean).join(' ');
+    else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+    else if (k === 'text') node.textContent = v;
+    else if (k === 'html')
+      node.textContent = String(v); // 有意用 textContent 防 XSS，别改成 innerHTML
+    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'dataset' && typeof v === 'object') Object.assign(node.dataset, v);
+    else node.setAttribute(k, v === true ? '' : String(v));
   }
 
-  const list = Array.isArray(children) ? children : [children];
-  for (let i = 0; i < list.length; i++) {
-    const c = list[i];
-    if (c == null || c === false) continue;
-    dom.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+  const kids = Array.isArray(children) ? children : [children];
+  for (const ch of kids) {
+    if (ch == null || ch === false) continue;
+    const childNode = typeof ch === 'string' || typeof ch === 'number' ? document.createTextNode(String(ch)) : ch;
+    node.appendChild(childNode);
   }
-  return dom;
+  return node;
 }
 
 export function clear(node) {
@@ -40,6 +45,7 @@ export function clear(node) {
   return node;
 }
 
+// 下面三个 setter 在节点上缓存上次写入的值，值没变就跳过 DOM 写操作
 export function setText(node, value) {
   if (!node) return;
   const s = String(value);
@@ -67,10 +73,10 @@ export function setStyle(node, prop, value) {
   node.style.setProperty(prop, v);
 }
 
-// 必须转成 bool，传 undefined 会被 classList.toggle 当成反选
+// 强转布尔，传 undefined 时 classList.toggle 会变成切换而不是关闭
 export function toggleClass(node, cls, on) {
   if (!node) return;
-  node.classList.toggle(cls, !!on);
+  node.classList.toggle(cls, Boolean(on));
 }
 
 const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -91,34 +97,35 @@ export function svgUse(symbolId, size = 13) {
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
-  const u = document.createElementNS(SVG_NS, 'use');
+  const useEl = document.createElementNS(SVG_NS, 'use');
   // 兼容老版 Firefox
-  u.setAttributeNS(XLINK_NS, 'xlink:href', `#${symbolId}`);
-  u.setAttribute('href', `#${symbolId}`);
-  svg.appendChild(u);
+  useEl.setAttributeNS(XLINK_NS, 'xlink:href', `#${symbolId}`);
+  useEl.setAttribute('href', `#${symbolId}`);
+  svg.appendChild(useEl);
   return svg;
 }
 
 export function svgIcon(iconId) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('aria-hidden', 'true');
-  const u = document.createElementNS(SVG_NS, 'use');
-  u.setAttribute('href', `#${iconId}`);
-  svg.appendChild(u);
+  const useEl = document.createElementNS(SVG_NS, 'use');
+  useEl.setAttribute('href', `#${iconId}`);
+  svg.appendChild(useEl);
   return svg;
 }
 
+// 按容器 CSS 尺寸和 DPR 同步画布像素缓冲，同时重置变换矩阵
 export function fitCanvas(canvas, cssW = null, cssH = null) {
-  // 3x 屏渲染开销翻倍但肉眼看不出差异，封顶 2.5
+  // 高分屏超过 2.5 倍像素量涨得快，看着差不多，在这封顶
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-  const r = canvas.getBoundingClientRect();
-  const w = Math.max(1, Math.round(cssW ?? r.width));
-  const h = Math.max(1, Math.round(cssH ?? r.height));
-  const pw = Math.round(w * dpr);
-  const ph = Math.round(h * dpr);
-  if (canvas.width !== pw || canvas.height !== ph) {
-    canvas.width = pw;
-    canvas.height = ph;
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(1, Math.round(cssW != null ? cssW : rect.width));
+  const h = Math.max(1, Math.round(cssH != null ? cssH : rect.height));
+  const pixelW = Math.round(w * dpr);
+  const pixelH = Math.round(h * dpr);
+  if (canvas.width !== pixelW || canvas.height !== pixelH) {
+    canvas.width = pixelW;
+    canvas.height = pixelH;
   }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -130,6 +137,7 @@ export function cssVar(name, fallback = '#000') {
   return v || fallback;
 }
 
+/** 首尾各触发一次的节流，resize 停下后能补吃最后一遍尺寸 */
 export function throttle(fn, ms = 120) {
   let last = 0;
   let timer = null;
