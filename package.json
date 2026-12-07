@@ -1,9 +1,9 @@
 {
-  "name": "driver-fatigue-detection-web",
+  "name": "fatigue-detection-system",
   "version": "1.0.0",
   "private": true,
-  "description": "基于面部多特征融合的 Web 端驾驶员疲劳检测系统",
-  "homepage": "https://antcentre.com",
+  "description": "面部多特征融合驾驶员疲劳检测系统",
+  "homepage": "https://jaron-zheng.github.io/fatigue-detection-system/",
   "scripts": {
     "start": "node server/server.js",
     "serve": "node server/server.js --no-open",
