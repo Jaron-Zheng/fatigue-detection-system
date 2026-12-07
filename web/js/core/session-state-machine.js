@@ -1,3 +1,4 @@
+// 检测会话有限状态机：集中约束合法状态流转和前置守卫
 export const SessionState = Object.freeze({
   IDLE: 'idle',
   BOOTING: 'booting',
@@ -65,9 +66,10 @@ const TRANSITIONS = Object.freeze({
   },
 });
 
-// 进 RUNNING 必须带校准结果或走演示模式
+// 切进 RUNNING 前必须已有校准数据，或是处于演示模式
 function hasReadyPayload(payload) {
-  return Boolean(payload && (payload.calibration || payload.simulated));
+  if (!payload) return false;
+  return Boolean(payload.calibration || payload.simulated);
 }
 
 const BASE_GUARDS = Object.freeze({
@@ -84,46 +86,53 @@ export class SessionStateMachine {
     this._history = [];
   }
 
+  /**
+   * 派发一次状态迁移
+   * 当前状态不认该事件或守卫没放行时返回 false
+   */
   send(event, payload) {
-    const tbl = TRANSITIONS[this._state];
-    const next = tbl ? tbl[event] : undefined;
-    if (next === undefined) return false;
+    const row = TRANSITIONS[this._state];
+    const nextState = row ? row[event] : undefined;
+    if (nextState === undefined) return false;
 
-    const guard = this._guards[`${this._state}->${next}`];
+    const guard = this._guards[`${this._state}->${nextState}`];
     if (guard && !guard(payload)) return false;
 
-    const prev = this._state;
-    this._state = next;
-    this._history.push({ from: prev, event, to: next });
+    const prevState = this._state;
+    this._state = nextState;
+    this._history.push({ from: prevState, event, to: nextState });
     if (this._history.length > 64) this._history.shift();
 
-    // 单个 listener 抛错别卡住后面的，全跑完再把第一个错抛出去
-    const cbs = this._listeners.slice();
+    // 某个回调炸了不能影响后面的，全部执行完再把首个异常抛出来
+    const snapshot = this._listeners.slice();
     let firstErr = null;
-    for (let i = 0; i < cbs.length; i++) {
+    for (const fn of snapshot) {
       try {
-        cbs[i](prev, next, event, payload);
+        fn(prevState, nextState, event, payload);
       } catch (err) {
         if (firstErr === null) firstErr = err;
-        console.error('[SessionStateMachine] onChange 钩子异常：', err);
+        console.error('[ssm] onChange listener failed:', err);
       }
     }
     if (firstErr !== null) throw firstErr;
     return true;
   }
 
+  // 只探测能不能迁，不动内部状态
   can(event, payload) {
-    const tbl = TRANSITIONS[this._state];
-    if (!tbl || !(event in tbl)) return false;
-    const guard = this._guards[`${this._state}->${tbl[event]}`];
+    const row = TRANSITIONS[this._state];
+    if (!row || !(event in row)) return false;
+    const nextState = row[event];
+    const guard = this._guards[`${this._state}->${nextState}`];
     return guard ? guard(payload) : true;
   }
 
+  // 订阅状态变化，返回的回调用来退订
   onChange(listener) {
     this._listeners.push(listener);
     return () => {
-      const idx = this._listeners.indexOf(listener);
-      if (idx >= 0) this._listeners.splice(idx, 1);
+      const pos = this._listeners.indexOf(listener);
+      if (pos >= 0) this._listeners.splice(pos, 1);
     };
   }
 
