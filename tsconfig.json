@@ -15,10 +15,5 @@
     "resolveJsonModule": true,
     "types": []
   },
-  "include": [
-    "web/js/config.js",
-    "web/js/core/**/*.js",
-    "web/js/util/**/*.js",
-    "web/vendor/tasks-vision/*.d.ts"
-  ]
+  "include": ["web/js/config.js", "web/js/core/**/*.js", "web/js/util/**/*.js", "web/vendor/tasks-vision/*.d.ts"]
 }

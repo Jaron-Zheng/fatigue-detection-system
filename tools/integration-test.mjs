@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// 本地服务集成测试：校验静态资源 MIME、安全响应头、路径穿越拦截、Range 分段与离线外链
 import http from 'node:http';
 
 const argv = process.argv.slice(2);
@@ -12,16 +13,16 @@ let fail = 0;
 function ok(cond, msg, detail = '') {
   if (cond) {
     pass++;
-    console.log(`  ✓ ${msg}`);
+    console.log(`  [OK] ${msg}`);
   } else {
     fail++;
-    console.log(`  ✗ ${msg}${detail ? ` [${detail}]` : ''}`);
+    console.log(`  [FAIL] ${msg}${detail ? ` [${detail}]` : ''}`);
   }
 }
 
 const get = (p, opt = {}) => fetch(`${base}${p}`, opt);
 
-// fetch 会自动把 /../ 归一掉，测目录穿越得用原生 http 发
+// fetch 会自己规整 /../，测路径穿越必须直接走 http.request
 function rawReq(p, method = 'GET') {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path: p, method }, (res) => {
@@ -37,7 +38,7 @@ function rawReq(p, method = 'GET') {
   });
 }
 
-console.log(`\n=== 服务端集成测试 → ${base} ===\n`);
+console.log(`\n[integration-test] target: ${base}\n`);
 
 console.log('[1] 静态资源与 MIME');
 const assets = [
@@ -62,23 +63,23 @@ await checkTraversal();
 await checkRange();
 await checkIndex();
 
-console.log(`\n=== 结果: ${pass} 通过, ${fail} 失败 ===\n`);
+console.log(`\n[integration-test] ${pass} passed, ${fail} failed\n`);
 
-// 别直接 process.exit，Windows 下 fetch 的 keep-alive 强退容易触发 libuv 断言
+// Windows 下 fetch 的 keep-alive 遇上直接 exit 容易炸 libuv 断言，改写 exitCode 让进程自然退
 process.exitCode = fail > 0 ? 1 : 0;
 
 async function checkHeaders() {
   console.log('\n[2] 安全响应头');
-  const r = await get('/');
-  const h = r.headers;
-  const csp = h.get('content-security-policy') || '';
+  const res = await get('/');
+  const headers = res.headers;
+  const csp = headers.get('content-security-policy') || '';
 
   ok(csp.includes("default-src 'self'"), 'CSP 包含 default-src self');
   ok(csp.includes('frame-ancestors'), 'CSP 限制被 iframe 嵌套');
-  ok(h.get('x-content-type-options') === 'nosniff', 'X-Content-Type-Options 为 nosniff');
-  ok((h.get('permissions-policy') || '').includes('camera='), 'Permissions-Policy 约束了 camera 权限');
-  ok(h.get('referrer-policy') === 'no-referrer', 'Referrer-Policy 为 no-referrer');
-  ok(h.get('cross-origin-opener-policy') === 'same-origin', 'COOP 为 same-origin');
+  ok(headers.get('x-content-type-options') === 'nosniff', 'X-Content-Type-Options 为 nosniff');
+  ok((headers.get('permissions-policy') || '').includes('camera='), 'Permissions-Policy 约束了 camera 权限');
+  ok(headers.get('referrer-policy') === 'no-referrer', 'Referrer-Policy 为 no-referrer');
+  ok(headers.get('cross-origin-opener-policy') === 'same-origin', 'COOP 为 same-origin');
 }
 
 async function checkTraversal() {
@@ -89,7 +90,11 @@ async function checkTraversal() {
   ok(!r1.body.includes('"scripts"'), '  响应里没漏出 package.json 内容');
 
   const r2 = await rawReq('/%2e%2e/package.json');
-  ok([400, 403, 404].includes(r2.status) || !r2.body.includes('"scripts"'), '拦截 URL 编码的 .. 穿越', `实际 ${r2.status}`);
+  ok(
+    [400, 403, 404].includes(r2.status) || !r2.body.includes('"scripts"'),
+    '拦截 URL 编码的 .. 穿越',
+    `实际 ${r2.status}`
+  );
 
   const r3 = await rawReq('/..%2fserver%2fserver.js');
   ok(

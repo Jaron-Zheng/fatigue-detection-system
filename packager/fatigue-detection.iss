@@ -2,7 +2,7 @@
 #define Name "驾驶员疲劳检测系统"
 #define Ver "1.0.0"
 #define Pub "Jaron-Zheng"
-#define Url "https://antcentre.com"
+#define Url "https://jaron-zheng.github.io/fatigue-detection-system/"
 #define Exe "launcher.exe"
 #define Root ".."
 #define PackDir "..\_pack"
@@ -72,9 +72,8 @@ Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Exe}"; WorkingDir: "{app}"; Ic
 Filename: "{app}\{#Exe}"; Description: "{cm:LaunchProgram,{#Name}}"; Flags: nowait postinstall skipifsilent; WorkingDir: "{app}"
 
 [UninstallRun]
-; 卸载前先清后台进程，不然删不掉被占用的文件
-Filename: "{cmd}"; Parameters: "/c taskkill /f /im launcher.exe 2>nul"; Flags: runhidden; RunOnceId: "KillLauncher"
-Filename: "{cmd}"; Parameters: "/c taskkill /f /im node.exe 2>nul"; Flags: runhidden; RunOnceId: "KillNode"
+; 卸载前仅结束本安装目录下的进程，避免误杀用户其他 Node.js 进程
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$app = [IO.Path]::GetFullPath('{app}'); Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith($app, [StringComparison]::OrdinalIgnoreCase) }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"""; Flags: runhidden; RunOnceId: "KillAppProcesses"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"

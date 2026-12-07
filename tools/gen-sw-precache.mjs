@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 扫 web/ 算指纹写进 sw.js，带 --check 只核对不改文件
+// 扫描 web/ 计算内容指纹并回写 sw.js，传 --check 仅校验不落盘
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -77,15 +77,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (check) {
     if (dirty) {
       console.error(
-        `✗ web/sw.js 预缓存清单已过期（应为指纹 ${info.fingerprint}，共 ${info.urls.length} 项）。请先跑一次 node tools/gen-sw-precache.mjs。`
+        `[FAIL] web/sw.js 预缓存清单已过期 (应为 ${info.fingerprint}, ${info.urls.length} 项)，请先执行 node tools/gen-sw-precache.mjs`
       );
       process.exit(1);
     }
-    console.log(`✓ sw.js 预缓存清单已是最新（指纹 ${info.fingerprint} · ${info.urls.length} 项）`);
+    console.log(`[OK] sw.js 预缓存清单最新 (${info.fingerprint}, ${info.urls.length} 项)`);
   } else if (dirty) {
     fs.writeFileSync(swPath, next);
-    console.log(`已刷新 web/sw.js：指纹 ${info.fingerprint} · 共 ${info.urls.length} 项`);
+    console.log(`[OK] 已更新 web/sw.js (${info.fingerprint}, ${info.urls.length} 项)`);
   } else {
-    console.log(`web/sw.js 内容没变，无需重写（指纹 ${info.fingerprint} · ${info.urls.length} 项）`);
+    console.log(`[OK] web/sw.js 无变化 (${info.fingerprint}, ${info.urls.length} 项)`);
   }
 }

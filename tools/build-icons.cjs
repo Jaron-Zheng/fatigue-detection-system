@@ -24,26 +24,26 @@ const root = path.resolve(__dirname, '..');
 fs.writeFileSync(path.join(root, 'app-icon.png'), png);
 fs.writeFileSync(path.join(root, 'app-icon.ico'), ico);
 
-// IHDR 宽高在 16、20 字节处（大端）
-const w = png.readUInt32BE(16);
-const h = png.readUInt32BE(20);
-console.log(`已生成 app-icon.png (${w}x${h}, ${png.length}B) 与 app-icon.ico (${ico.length}B)`);
+// PNG IHDR 宽高从第 16 字节起，两个 32 位大端整数
+const width = png.readUInt32BE(16);
+const height = png.readUInt32BE(20);
+console.log(`已写入 app-icon.png (${width}x${height}, ${png.length}B), app-icon.ico (${ico.length}B)`);
 
 function mkIco(buf) {
-  const hdr = Buffer.alloc(6);
-  hdr.writeUInt16LE(0, 0);
-  hdr.writeUInt16LE(1, 2);
-  hdr.writeUInt16LE(1, 4);
+  const head = Buffer.alloc(6);
+  head.writeUInt16LE(0, 0);
+  head.writeUInt16LE(1, 2);
+  head.writeUInt16LE(1, 4);
 
-  const ent = Buffer.alloc(16);
-  ent[0] = 0; // ICO 规范里 0 表示 256px
-  ent[1] = 0;
-  ent[2] = 0;
-  ent[3] = 0;
-  ent.writeUInt16LE(1, 4);
-  ent.writeUInt16LE(32, 6);
-  ent.writeUInt32LE(buf.length, 8);
-  ent.writeUInt32LE(22, 12);
+  const dir = Buffer.alloc(16);
+  dir[0] = 0; // 规范约定 0 代表 256px
+  dir[1] = 0;
+  dir[2] = 0;
+  dir[3] = 0;
+  dir.writeUInt16LE(1, 4);
+  dir.writeUInt16LE(32, 6);
+  dir.writeUInt32LE(buf.length, 8);
+  dir.writeUInt32LE(22, 12);
 
-  return Buffer.concat([hdr, ent, buf]);
+  return Buffer.concat([head, dir, buf]);
 }

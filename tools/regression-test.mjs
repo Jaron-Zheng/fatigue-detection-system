@@ -28,9 +28,8 @@ const { SimulatedDriver } = await imp('core/sim-driver.js');
 const { IndicatorEngine } = await imp('core/indicators.js');
 const { FusionEngine, advanceTrend, assessUnreliable } = await imp('core/fusion.js');
 const { FeatureExtractor } = await imp('core/features.js');
-const { pushHistory, loadHistory, clearHistory, summaryToEntry, MAX_HISTORY, HISTORY_KEY } = await imp(
-  'core/history.js'
-);
+const { pushHistory, loadHistory, clearHistory, summaryToEntry, MAX_HISTORY, HISTORY_KEY } =
+  await imp('core/history.js');
 const { SessionRecorder, csvCell } = await imp('core/recorder.js');
 const { replaySession, parseSessionCsv } = await imp('core/analysis.js');
 const { SAMPLE_COLUMNS, findColumn, parseLevelCell } = await imp('core/csv-schema.js');
@@ -39,9 +38,8 @@ const { TimeWindow, EventWindow, TimeWeightedWindow } = await imp('util/ring-buf
 const { AlarmSystem } = await imp('core/alarm.js');
 const { SessionStateMachine, SessionState, SessionEvent } = await imp('core/session-state-machine.js');
 const { RenderLoop } = await imp('core/render-loop.js');
-const { clamp, membership, membershipTwoSided, normalizeAngle, fmtDuration, matrixToEuler, Ema } = await imp(
-  'util/math.js'
-);
+const { clamp, membership, membershipTwoSided, normalizeAngle, fmtDuration, matrixToEuler, Ema } =
+  await imp('util/math.js');
 
 let pass = 0;
 let fail = 0;
@@ -49,16 +47,16 @@ let fail = 0;
 function ok(cond, msg) {
   if (cond) {
     pass++;
-    console.log(`  ✓ ${msg}`);
+    console.log(`  [OK] ${msg}`);
   } else {
     fail++;
-    console.error(`  ✗ ${msg}`);
+    console.error(`  [FAIL] ${msg}`);
   }
 }
 
 const near = (a, b, tol, msg) => ok(Math.abs(a - b) <= tol, `${msg} (期望 ~${b}, 实际 ${a})`);
 
-console.log('\n=== 驾驶员疲劳检测系统 · 回归测试 ===\n');
+console.log('\n[regression-test] start\n');
 
 console.log('[1] csvCell 转义');
 ok(csvCell(-3.86) === '-3.86', '负数值原样输出，不加引号前缀');
@@ -122,7 +120,7 @@ checkMiscCases();
 checkHistoryStore();
 checkSingleSourceBounds();
 
-console.log(`\n=== 结果: ${pass} 通过, ${fail} 失败 ===\n`);
+console.log(`\n[regression-test] ${pass} passed, ${fail} failed\n`);
 process.exit(fail > 0 ? 1 : 0);
 
 function checkConfigMerge() {
@@ -162,7 +160,7 @@ function checkConfigMerge() {
 }
 
 function runSimChain() {
-  console.log('\n[2] 模拟主链路 (SimDriver → Indicators → Fusion → Recorder)');
+  console.log('\n[2] 模拟主链路 (SimDriver -> Indicators -> Fusion -> Recorder)');
   const drv = new SimulatedDriver();
   const indEng = new IndicatorEngine();
   const fusEng = new FusionEngine();
@@ -253,7 +251,10 @@ function checkCsvRoundTrip(recorder, cal) {
   ok(cell.startsWith('-') && !cell.startsWith("'"), `负 pitch 没被加 "'" 前缀 (实际 '${cell}')`);
 
   const pNeg = parseSessionCsv(negCsv);
-  ok(!pNeg.error && pNeg.samples.length === 1, `负 pitch 样本 CSV 解析正常 (${pNeg.error || `${pNeg.samples.length} 条`})`);
+  ok(
+    !pNeg.error && pNeg.samples.length === 1,
+    `负 pitch 样本 CSV 解析正常 (${pNeg.error || `${pNeg.samples.length} 条`})`
+  );
   ok(pNeg.samples[0]?.pitch === -3.86, `解析后 pitch 仍为数值 -3.86 (实际 ${pNeg.samples[0]?.pitch})`);
 }
 
@@ -391,8 +392,14 @@ function checkTrendAdvice(cal) {
     Array.from({ length: 40 }, (_, i) => (i < 20 ? 0.05 : 0.3))
   );
   ok(w.trend?.direction === 'worsening', `恶化曲线识别为 worsening (实际 ${w.trend?.direction})`);
-  ok(w.advice.some((s) => s.includes('加重趋势')), '恶化建议包含"加重趋势"');
-  ok(w.advice.some((s) => /\d+\.\d+%/.test(s)), '建议里带上 PERCLOS 百分比数值');
+  ok(
+    w.advice.some((s) => s.includes('加重趋势')),
+    '恶化建议包含"加重趋势"'
+  );
+  ok(
+    w.advice.some((s) => /\d+\.\d+%/.test(s)),
+    '建议里带上 PERCLOS 百分比数值'
+  );
 
   const b = buildSum(
     Array.from({ length: 40 }, (_, i) => (i < 20 ? 35 : 12)),
@@ -407,7 +414,10 @@ function checkTrendAdvice(cal) {
   ok(tiny.trend === null, '样本不足时 trend 为 null');
 
   const fb = buildSum(new Array(40).fill(10), new Array(40).fill(0.05), { ...cal, quality: 0, qualityLabel: '未校准' });
-  ok(fb.advice.some((s) => s.includes('通用阈值')), '未校准回退时建议提及通用阈值');
+  ok(
+    fb.advice.some((s) => s.includes('通用阈值')),
+    '未校准回退时建议提及通用阈值'
+  );
 
   const r = new SessionRecorder();
   r.begin(cal, { simulated: true });
@@ -422,7 +432,10 @@ function checkTrendAdvice(cal) {
   r.sample(sInd, sFus, { ear: 0.3 });
   r.end();
   const sRep = r.summary(sInd, sFus, null);
-  ok(sRep.advice.some((s) => s.includes('累计') && s.includes('%')), '等级驻留建议给出累计占比');
+  ok(
+    sRep.advice.some((s) => s.includes('累计') && s.includes('%')),
+    '等级驻留建议给出累计占比'
+  );
 }
 
 function checkWindows() {
@@ -433,7 +446,12 @@ function checkWindows() {
   w.push(1500, 5);
   ok(w.size === 2, `过期点被驱逐 (size=${w.size})`);
   near(w.mean(), 4, 1e-9, '窗口均值正确');
-  near(w.ratio((v) => v > 4), 0.5, 1e-9, '条件占比计算正确');
+  near(
+    w.ratio((v) => v > 4),
+    0.5,
+    1e-9,
+    '条件占比计算正确'
+  );
 
   const wrap = new TimeWindow(1000, 2);
   for (let ts = 0; ts < 2000; ts += 10) wrap.push(ts, ts);
@@ -456,9 +474,15 @@ function checkWindows() {
 
   const grown = new TimeWindow(1000, 2);
   for (let ts = 0; ts <= 900; ts += 100) grown.push(ts, ts);
-  const seq0 = grown.toArray().map((p) => p.t).join(',');
+  const seq0 = grown
+    .toArray()
+    .map((p) => p.t)
+    .join(',');
   grown.setWindow(60000, 60);
-  const seq1 = grown.toArray().map((p) => p.t).join(',');
+  const seq1 = grown
+    .toArray()
+    .map((p) => p.t)
+    .join(',');
   ok(seq0 === seq1, '扩大窗口后原有数据无丢失');
 
   console.log('\n[9] TimeWeightedWindow 时间加权');
@@ -602,7 +626,11 @@ function checkRecorderCap(cal) {
     for (let i = 0; i < total; i++) {
       const ts = 1000 + i * step;
       fakeTs = ts;
-      r.sample(mkInd({ ts, sessionMs: ts }), { score: 0, raw: 0, level: 'awake' }, { ear: 0.3, mar: 0.1, pitch: 0, yaw: 0, roll: 0 });
+      r.sample(
+        mkInd({ ts, sessionMs: ts }),
+        { score: 0, raw: 0, level: 'awake' },
+        { ear: 0.3, mar: 0.1, pitch: 0, yaw: 0, roll: 0 }
+      );
     }
 
     ok(r.samples.length <= lim + 64, `样本数不超过容量缓冲 (${r.samples.length} ≤ ${lim + 64})`);
@@ -797,10 +825,22 @@ function checkReliabilityGate() {
     assessUnreliable({ facePresent: false, faceLostMs: 4000, faceLostRatio: 0.1 }).unreliable === true,
     '连续丢脸超过阈值立刻判不可靠（先稳定追踪再离座的场景）'
   );
-  ok(assessUnreliable({ facePresent: false, faceLostMs: 1000, faceLostRatio: 0.1 }).unreliable === false, '短暂丢脸（转头或遮挡）仍保持可信');
-  ok(assessUnreliable({ facePresent: false, faceLostMs: 1000, faceLostRatio: 0.95 }).unreliable === true, '累计丢脸比超过 0.5 兜底判不可靠');
-  ok(assessUnreliable({ facePresent: true, dataValid: false, qualityBadMs: 2000 }).unreliable === true, '画质连续不达标超过 1500ms 判不可靠');
-  ok(assessUnreliable({ facePresent: true, dataValid: false, qualityBadMs: 500 }).unreliable === false, '短暂画质波动保持可信');
+  ok(
+    assessUnreliable({ facePresent: false, faceLostMs: 1000, faceLostRatio: 0.1 }).unreliable === false,
+    '短暂丢脸（转头或遮挡）仍保持可信'
+  );
+  ok(
+    assessUnreliable({ facePresent: false, faceLostMs: 1000, faceLostRatio: 0.95 }).unreliable === true,
+    '累计丢脸比超过 0.5 兜底判不可靠'
+  );
+  ok(
+    assessUnreliable({ facePresent: true, dataValid: false, qualityBadMs: 2000 }).unreliable === true,
+    '画质连续不达标超过 1500ms 判不可靠'
+  );
+  ok(
+    assessUnreliable({ facePresent: true, dataValid: false, qualityBadMs: 500 }).unreliable === false,
+    '短暂画质波动保持可信'
+  );
   ok(assessUnreliable({ facePresent: true, dataValid: true }).reason === null, '正常帧 reason 为 null');
 
   const eng = new FusionEngine();
@@ -818,14 +858,20 @@ function checkReliabilityGate() {
   });
   eng.evaluate(base, null);
   const out = eng.evaluate({ ...base, ts: 4500, facePresent: false, faceLostMs: 3500, observedMs: 500 }, null);
-  ok(out.unreliable === true && out.unreliableReason === '未检测到有效人脸', '中途丢脸 3.5s 时 fusion.evaluate 即时判不可靠');
+  ok(
+    out.unreliable === true && out.unreliableReason === '未检测到有效人脸',
+    '中途丢脸 3.5s 时 fusion.evaluate 即时判不可靠'
+  );
 }
 
 function checkReplaySync() {
   console.log('\n[18] 趋势加速器与在线/离线分数一致性');
   const st = advanceTrend(0, 100, 0);
   near(st.trendEma, CONFIG.fusion.trendAlpha * 100, 1e-9, '趋势 EMA 按 CONFIG.fusion.trendAlpha 更新');
-  ok(st.boost === CONFIG.fusion.trendMaxBoost, `正趋势加成封顶于 CONFIG.fusion.trendMaxBoost=${CONFIG.fusion.trendMaxBoost}`);
+  ok(
+    st.boost === CONFIG.fusion.trendMaxBoost,
+    `正趋势加成封顶于 CONFIG.fusion.trendMaxBoost=${CONFIG.fusion.trendMaxBoost}`
+  );
 
   const seq = Array.from({ length: 30 }, (_, i) => {
     const p = i < 10 ? 0.0 : i < 20 ? 0.9 : 0.2;
@@ -1008,7 +1054,10 @@ function checkHistoryStore() {
   ok(list[0].endedAt === summaryToEntry(mkSum(11)).endedAt, '最新记录排在最前面');
   ok(list[0].avgScore === 12.3 && list[0].peakScore === 45.7, '展示分数保留一位小数四舍五入');
   ok(list[0].simulated === true && loadHistory(st)[1].simulated === false, '演示模式标记区分准确');
-  ok(list.every((x) => x.levelDurations && x.counts.blink === 100), '关键摘要字段保留完整');
+  ok(
+    list.every((x) => x.levelDurations && x.counts.blink === 100),
+    '关键摘要字段保留完整'
+  );
 
   st.setItem(HISTORY_KEY, '{"broken json');
   ok(loadHistory(st).length === 0, '损坏的 JSON 自动清空返回空数组');
@@ -1046,7 +1095,10 @@ function checkSingleSourceBounds() {
   const aSrc = fs.readFileSync(new URL('../web/js/core/analysis.js', import.meta.url), 'utf8');
 
   ok(fSrc.includes('PERCLOS_MU_LO') && fSrc.includes('PERCLOS_MU_HI'), 'fusion.js 引用公共 PERCLOS 边界常量');
-  ok(aSrc.includes('PERCLOS_MU_LO') && aSrc.includes('PERCLOS_MU_HI'), 'analysis.js 与 fusion.js 共用同一套 PERCLOS 边界常量');
+  ok(
+    aSrc.includes('PERCLOS_MU_LO') && aSrc.includes('PERCLOS_MU_HI'),
+    'analysis.js 与 fusion.js 共用同一套 PERCLOS 边界常量'
+  );
 
   // analysis.js 敏感性扫描列表里有 0.06，这里只卡隶属度和默认边界写法
   const badRe = [/membership\([^)]*0\.06/, /\?\?\s*0\.06\b/, /=>\s*0\.06\b/, /=\s*0\.32\s*;/];

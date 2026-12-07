@@ -1,3 +1,4 @@
+// 下载 Windows 安装包构建依赖（Node.js portable、Inno Setup 6 与 postject）
 'use strict';
 
 const https = require('https');
@@ -23,7 +24,7 @@ async function getNode() {
 
   console.log(`  下载 ${url}...`);
   await dlFile(url, zip);
-  console.log(`  ✓ 下载完毕 (${(fs.statSync(zip).size / (1024 * 1024)).toFixed(1)} MB)`);
+  console.log(`  [OK] 下载完毕 (${(fs.statSync(zip).size / (1024 * 1024)).toFixed(1)} MB)`);
 
   console.log('  解压中...');
   fs.mkdirSync(nodeDir, { recursive: true });
@@ -31,19 +32,18 @@ async function getNode() {
     stdio: 'inherit',
   });
 
-  // 官方 zip 里面多套了一层目录，挪到 _pack/node 根下
+  // 官方 zip 多包了一层 node-v* 目录，摊平到 _pack/node
   const sub = fs.readdirSync(tmp).find((n) => n.startsWith('node-v'));
   if (sub) {
     const src = path.join(tmp, sub);
-    const items = fs.readdirSync(src);
-    for (let i = 0; i < items.length; i++) {
-      fs.renameSync(path.join(src, items[i]), path.join(nodeDir, items[i]));
+    for (const name of fs.readdirSync(src)) {
+      fs.renameSync(path.join(src, name), path.join(nodeDir, name));
     }
     fs.rmdirSync(src);
   }
   fs.rmdirSync(tmp);
   fs.unlinkSync(zip);
-  console.log(`  ✓ 就绪: ${exe}`);
+  console.log(`  [OK] 就绪: ${exe}`);
 }
 
 async function getInno() {
@@ -55,12 +55,12 @@ async function getInno() {
     const setup = path.join(packDir, 'innosetup.exe');
     console.log(`  下载 ${url}...`);
     await dlFile(url, setup);
-    console.log(`  ✓ 下载完毕 (${(fs.statSync(setup).size / (1024 * 1024)).toFixed(1)} MB)`);
+    console.log(`  [OK] 下载完毕 (${(fs.statSync(setup).size / (1024 * 1024)).toFixed(1)} MB)`);
 
     console.log('  静默安装到当前用户目录...');
     execSync(`"${setup}" /VERYSILENT /CURRENTUSER /NORESTART`, { stdio: 'inherit' });
     fs.unlinkSync(setup);
-    console.log(`  ✓ 安装完成: ${iscc}`);
+    console.log(`  [OK] 安装完成: ${iscc}`);
   } else {
     console.log('  已安装，跳过');
   }
@@ -77,18 +77,18 @@ async function getInno() {
   );
   fs.mkdirSync(path.dirname(isl), { recursive: true });
   fs.writeFileSync(isl, buf);
-  console.log(`  ✓ 已写入: ${isl} (${buf.length} bytes)`);
+  console.log(`  [OK] 已写入: ${isl} (${buf.length} bytes)`);
 }
 
 function getPostject() {
-  console.log('[3] 准备 postject（SEA 注入工具）...');
+  console.log('[3] 准备 postject (SEA 注入工具)...');
   const cli = path.join(nodeDir, 'node_modules', 'postject', 'dist', 'cli.js');
   if (fs.existsSync(cli)) {
     console.log('  已存在，跳过安装');
     return;
   }
   execSync(`"${path.join(nodeDir, 'npm.cmd')}" install postject`, { cwd: nodeDir, stdio: 'inherit' });
-  console.log('  ✓ postject 安装完成');
+  console.log('  [OK] postject 安装完成');
 }
 
 (async () => {
@@ -96,7 +96,7 @@ function getPostject() {
   await getNode();
   await getInno();
   getPostject();
-  console.log('\n✓ 打包工具链全部就绪');
+  console.log('\n[OK] 打包工具链全部就绪');
 })().catch((err) => {
   console.error('出错了:', err.message);
   process.exit(1);

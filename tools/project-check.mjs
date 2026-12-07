@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// 静态质量门禁：核对必需文件、JS 语法、HTML id 唯一性、安全基线、CSS 令牌与 SW 指纹
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,7 +30,7 @@ const reqFiles = [
 
 const readStr = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-console.log('\n=== 项目静态检查 ===\n');
+console.log('\n[project-check] start\n');
 
 // 必需文件
 let prev = errs.length;
@@ -67,30 +68,32 @@ if (cssBad === 0) ok(`设计令牌一致性通过（${sheets.length} 个样式�
 
 // SW 预缓存
 const swSrc = readStr('web/sw.js');
-const pc = computePrecache();
-const rendered = renderSw(swSrc, pc);
+const precache = computePrecache();
+const rendered = renderSw(swSrc, precache);
 if (rendered !== swSrc) {
-  fail(`sw.js 预缓存清单或指纹已过期（应为 ${pc.fingerprint} · ${pc.urls.length} 项）：请运行 node tools/gen-sw-precache.mjs`);
+  fail(
+    `sw.js 预缓存清单或指纹已过期 (应为 ${precache.fingerprint}, ${precache.urls.length} 项): 请运行 node tools/gen-sw-precache.mjs`
+  );
 } else {
-  ok(`Service Worker 预缓存清单最新（指纹 ${pc.fingerprint} · ${pc.urls.length} 项）`);
+  ok(`Service Worker 预缓存清单最新 (${precache.fingerprint}, ${precache.urls.length} 项)`);
 }
-const dead = pc.urls.filter((u) => u !== './' && !fs.existsSync(path.join(root, 'web', u.slice(2))));
-if (dead.length > 0) fail(`sw.js 预缓存清单包含不存在的文件：${dead.join(', ')}`);
+const dead = precache.urls.filter((u) => u !== './' && !fs.existsSync(path.join(root, 'web', u.slice(2))));
+if (dead.length > 0) fail(`sw.js 预缓存清单包含不存在的文件: ${dead.join(', ')}`);
 
 if (errs.length > 0) {
-  console.error(`\n=== 检查结束：${errs.length} 项失败 ===`);
+  console.error(`\n[project-check] ${errs.length} failed`);
   process.exitCode = 1;
 } else {
-  console.log('\n=== 检查结束：全部通过 ===');
+  console.log('\n[project-check] ALL PASSED');
 }
 
 function fail(msg) {
   errs.push(msg);
-  console.error(`  ✗ ${msg}`);
+  console.error(`  [FAIL] ${msg}`);
 }
 
 function ok(msg) {
-  console.log(`  ✓ ${msg}`);
+  console.log(`  [OK] ${msg}`);
 }
 
 function collectJs(dir) {
@@ -112,7 +115,7 @@ function checkSyntax() {
     ...collectJs(path.join(root, 'web', 'js')),
   ];
 
-  // package.json 没写 type:module，拷成临时 .mjs 交给 node --check 才不会把 ESM 当 CJS 报错
+  // package.json 没声明 type:module，临时拷成 .mjs 调 node --check，省得被当 CJS 误报
   try {
     for (let i = 0; i < files.length; i++) {
       const f = files[i];

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// 完整质量门禁：串行执行静态检查、回归测试、临时服务器集成测试以及可选的 tsc/eslint
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -11,21 +12,21 @@ const root = path.resolve(dir, '..');
 const idx = process.argv.indexOf('--port');
 const port = idx >= 0 ? Number(process.argv[idx + 1]) : 5210;
 
-console.log('=== 全量校验（full-verify） ===');
+console.log('[full-verify] start');
 
 console.log('\n[1/4] 静态检查');
 if ((await runNode(path.join(root, 'tools', 'project-check.mjs'))) !== 0) {
-  console.error('\n[full-verify] 静态检查未通过，停止后续步骤。');
+  console.error('\n[full-verify] 静态检查失败，中止');
   process.exit(1);
 }
 
 console.log('\n[2/4] 回归测试');
 if ((await runNode(path.join(root, 'tools', 'regression-test.mjs'))) !== 0) {
-  console.error('\n[full-verify] 回归测试未通过，停止后续步骤。');
+  console.error('\n[full-verify] 回归测试失败，中止');
   process.exit(1);
 }
 
-console.log(`\n[3/4] 集成与安全测试（临时服务 127.0.0.1:${port}）`);
+console.log(`\n[3/4] 集成与安全测试 (127.0.0.1:${port})`);
 const srv = spawn(process.execPath, [path.join(root, 'server', 'server.js'), '--no-open', '--port', String(port)], {
   cwd: root,
   stdio: 'ignore',
@@ -70,9 +71,10 @@ if (!fs.existsSync(path.join(root, 'node_modules', 'eslint'))) {
   }
 }
 
-console.log('\n=== full-verify：全部检查通过 ===');
+console.log('\n[full-verify] ALL PASSED');
 process.exit(0);
 
+// 某些 Electron 打包环境复用 node 进程时需要 ELECTRON_RUN_AS_NODE=1
 function runNode(file, args = []) {
   const vmFlag = '--experimental-vm-modules';
   const needVm = file.endsWith('project-check.mjs') && !process.execArgv.includes(vmFlag);
@@ -88,6 +90,7 @@ function runNode(file, args = []) {
   });
 }
 
+// 轮询临时静态服务直到根路径返回 200 或超时
 function waitUp(p, timeoutMs = 10000) {
   const end = Date.now() + timeoutMs;
   return new Promise((resolve) => {
@@ -110,13 +113,21 @@ function waitUp(p, timeoutMs = 10000) {
   });
 }
 
+// Windows 下 .cmd 必须经由 cmd.exe /c 调起，spawn 直接执行会报 EINVAL
 function runBin(cmd, args = []) {
   const name = process.platform === 'win32' ? `${cmd}.cmd` : cmd;
   const bin = path.join(root, 'node_modules', '.bin', name);
   if (!fs.existsSync(bin)) return Promise.resolve(-1);
 
   return new Promise((resolve) => {
-    const p = spawn(bin, args, { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' });
+    const p =
+      process.platform === 'win32'
+        ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', bin, ...args], {
+            cwd: root,
+            stdio: 'inherit',
+            windowsHide: true,
+          })
+        : spawn(bin, args, { cwd: root, stdio: 'inherit' });
     p.on('close', (code) => resolve(code ?? 1));
     p.on('error', () => resolve(-1));
   });
