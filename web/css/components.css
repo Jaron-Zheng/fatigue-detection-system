@@ -1112,27 +1112,26 @@ select.select:focus {
 
 @media (max-width: 640px) {
   .controls {
-    row-gap: var(--sp-2);
+    gap: 6px;
     padding: var(--sp-3);
   }
   .controls-group {
-    flex-wrap: wrap;
-    gap: 6px;
+    display: contents;
   }
   .controls-sep,
   .controls-spacer {
     display: none;
   }
-  .controls-group .btn,
-  .controls-group .pill,
+  .controls .btn,
+  .controls .pill,
   .btn-sm,
   .pill-sm {
-    min-height: 38px;
-    padding: 6px 12px;
+    min-height: 36px;
+    padding: 6px 11px;
     font-size: 12px;
   }
-  .controls-group .btn svg,
-  .controls-group .pill svg {
+  .controls .btn svg,
+  .controls .pill svg {
     width: 14px;
     height: 14px;
   }
