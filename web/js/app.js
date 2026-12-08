@@ -509,7 +509,7 @@ class App {
     this.presenter.present(feat, indicators, fusion, now);
   }
 
-  // 4 秒没推理结果就检查是不是视频被暂停了，或者该把 GPU 降成 CPU
+  // 4 秒没推理结果时，先补救暂停态、再提示 mute，最后才把 GPU 降成 CPU
   _watchStall(now) {
     const watch = this._wd;
     if (!watch.lastInferAt) watch.lastInferAt = now;
@@ -518,7 +518,6 @@ class App {
     const video = this.video;
     const cam = this.camera;
 
-    // 4 秒后若仍在失败，先补救暂停态、再提示 mute，最后才降级 CPU
     if (video && video.srcObject && video.paused && cam && now - watch.lastPlayFixAt > 3000) {
       watch.lastPlayFixAt = now;
       cam.ensurePlaying(2).then(

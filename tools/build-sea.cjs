@@ -50,11 +50,11 @@ if (fs.existsSync(outExe)) {
   console.log('  已删除旧的 launcher.exe');
 }
 
-console.log('[1/4] 复制 node.exe -> launcher.exe');
+console.log('[1/3] 复制 node.exe -> launcher.exe');
 fs.copyFileSync(nodeExe, outExe);
 console.log(`  [OK] ${(fs.statSync(outExe).size / (1024 * 1024)).toFixed(1)} MB`);
 
-console.log('[2/4] 生成 SEA blob');
+console.log('[2/3] 生成 SEA blob');
 const cfg = {
   main: entry.replace(/\\/g, '/'),
   output: blob.replace(/\\/g, '/'),
@@ -65,12 +65,9 @@ fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 run(`"${nodeExe}" --experimental-sea-config "${cfgPath}"`);
 console.log(`  [OK] blob 大小: ${(fs.statSync(blob).size / 1024).toFixed(0)} KB`);
 
-console.log('[3/4] 用 postject 注入 blob');
+console.log('[3/3] 用 postject 注入 blob');
 run(`"${nodeExe}" "${postject}" "${outExe}" NODE_SEA_BLOB "${blob}" --sentinel-fuse ${fuse}`);
-console.log('  [OK] 注入完成');
-
-console.log('[4/4] 签名段确认');
-console.log('  [OK] 原签名段已由 postject 在注入时处理');
+console.log('  [OK] 注入完成（原签名段已由 postject 处理）');
 
 rmQuiet(blob);
 rmQuiet(cfgPath);

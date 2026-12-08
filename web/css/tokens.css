@@ -41,7 +41,6 @@
   --glass-blur: saturate(180%) blur(20px);
   --glass-blur-light: saturate(150%) blur(12px);
   --tile-canvas: #ffffff;
-  --tile-parchment: #ffffff;
 
   --hero-bg: #ffffff;
   --hero-panel: #ffffff;
@@ -61,6 +60,12 @@
   --text-tertiary: #636973;
   --text-quaternary: #848b96;
   --text-on-accent: #ffffff;
+  --control-thumb: #ffffff;
+  --switch-on: #34c759;
+  --stage-bg: #0a0a0b;
+  --on-dark: #ffffff;
+  --print-bg: #ffffff;
+  --print-text: #000000;
 
   --accent: #0071e3;
   --accent-hover: #0077ed;
@@ -190,7 +195,6 @@
     --surface-glass: rgba(11, 13, 18, 0.82);
     --surface-glass-strong: rgba(11, 13, 18, 0.95);
     --tile-canvas: #0b0d12;
-    --tile-parchment: #0b0d12;
 
     --hero-bg: #0b0d12;
     --hero-panel: #10141c;
@@ -286,7 +290,6 @@
   --glass-blur: saturate(180%) blur(20px);
   --glass-blur-light: saturate(150%) blur(12px);
   --tile-canvas: #0b0d12;
-  --tile-parchment: #0b0d12;
 
   --hero-bg: #0b0d12;
   --hero-panel: #10141c;

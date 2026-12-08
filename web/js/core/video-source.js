@@ -175,7 +175,6 @@ export class IntervalAnnotation {
     if (rangeEnd - rangeStart < 0.2) return { error: '区间过短（至少 0.2 秒）' };
     if (label !== 'normal' && label !== 'fatigue' && label !== 'ignore') return { error: '未知标签：' + label };
 
-    // 新标注压过旧区间时把重叠段裁掉
     const kept = [];
     for (const cur of this.intervals) {
       if (rangeEnd <= cur.start || rangeStart >= cur.end) {

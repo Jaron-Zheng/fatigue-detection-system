@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 完整质量门禁：串行执行静态检查、回归测试、临时服务器集成测试以及可选的 tsc/eslint
+// 依次执行静态检查、回归测试、临时服务器集成测试以及可选的 tsc/eslint
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -30,7 +30,6 @@ console.log(`\n[3/4] 集成与安全测试 (127.0.0.1:${port})`);
 const srv = spawn(process.execPath, [path.join(root, 'server', 'server.js'), '--no-open', '--port', String(port)], {
   cwd: root,
   stdio: 'ignore',
-  env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
 });
 
 let intCode;
@@ -74,17 +73,13 @@ if (!fs.existsSync(path.join(root, 'node_modules', 'eslint'))) {
 console.log('\n[full-verify] ALL PASSED');
 process.exit(0);
 
-// 某些 Electron 打包环境复用 node 进程时需要 ELECTRON_RUN_AS_NODE=1
 function runNode(file, args = []) {
-  const vmFlag = '--experimental-vm-modules';
-  const needVm = file.endsWith('project-check.mjs') && !process.execArgv.includes(vmFlag);
-  const argv = [...(needVm ? [vmFlag] : []), ...process.execArgv, file, ...args];
+  const argv = [...process.execArgv, file, ...args];
 
   return new Promise((resolve) => {
     const p = spawn(process.execPath, argv, {
       cwd: root,
       stdio: 'inherit',
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     });
     p.on('close', (code) => resolve(code ?? 1));
   });

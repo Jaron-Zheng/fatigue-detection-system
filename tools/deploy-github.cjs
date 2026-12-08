@@ -21,7 +21,7 @@ const mask = (s) => (s == null ? '' : String(s).split(token).join('***'));
 async function main() {
   console.log('[deploy] 开始部署到 GitHub Pages\n');
 
-  console.log('[0] 刷新 Service Worker 预缓存清单...');
+  console.log('[1] 刷新 Service Worker 预缓存清单...');
   const swRet = spawnSync(process.execPath, [path.join(root, 'tools', 'gen-sw-precache.mjs')], {
     cwd: root,
     stdio: 'inherit',
@@ -31,7 +31,7 @@ async function main() {
     process.exit(1);
   }
 
-  console.log('[1] 校验令牌并获取账号信息...');
+  console.log('[2] 校验令牌并获取账号信息...');
   const me = await ghApi('GET', '/user');
   if (me.status !== 200) {
     console.error('  [FAIL] 令牌校验不通过:', me.status, me.data.message || '');
@@ -40,7 +40,7 @@ async function main() {
   const owner = me.data.login;
   console.log(`  [OK] 当前账号: ${owner}`);
 
-  console.log('\n[2] 检查目标仓库...');
+  console.log('\n[3] 检查目标仓库...');
   const info = await ghApi('GET', `/repos/${owner}/${repo}`);
   if (info.status === 200) {
     console.log(`  [OK] 仓库已存在: ${owner}/${repo}`);
@@ -59,7 +59,7 @@ async function main() {
     console.log(`  [OK] 已创建仓库: https://github.com/${owner}/${repo}`);
   }
 
-  console.log('\n[3] 准备 Git 推送环境...');
+  console.log('\n[4] 准备 Git 推送环境...');
   const pushUrl = `https://${owner}:${token}@github.com/${owner}/${repo}.git`;
 
   const gitignorePath = path.join(root, '.gitignore');
@@ -67,7 +67,7 @@ async function main() {
     fs.writeFileSync(gitignorePath, '_pack/\nnode_modules/\n*.log\n');
   }
 
-  console.log('\n[4] 打包 web/ 并提交到临时仓库...');
+  console.log('\n[5] 打包 web/ 并提交到临时仓库...');
   const tmpDir = path.join(root, '_gh-pages-deploy');
   rmDir(tmpDir);
   fs.mkdirSync(tmpDir, { recursive: true });
@@ -95,7 +95,7 @@ async function main() {
 
     await setupPages(owner);
 
-    console.log('\n[6] 查询页面访问地址...');
+    console.log('\n[7] 查询页面访问地址...');
     const pageRes = await ghApi('GET', `/repos/${owner}/${repo}/pages`);
     const url = pageRes.data.html_url || `https://${owner}.github.io/${repo}/`;
 
@@ -179,7 +179,7 @@ function doPush(dir, url) {
 }
 
 async function setupPages(owner) {
-  console.log('\n[5] 配置 GitHub Pages...');
+  console.log('\n[6] 配置 GitHub Pages...');
   const body = { source: { branch: 'gh-pages', path: '/' } };
   const r = await ghApi('POST', `/repos/${owner}/${repo}/pages`, body);
   if (r.status === 201) {

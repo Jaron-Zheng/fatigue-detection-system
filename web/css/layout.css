@@ -171,7 +171,7 @@
 .gn-toggle.is-on {
   border-color: transparent;
   background: var(--btn-bg);
-  color: #fff; /* lit-ok: 激活态纯色底配白字 */
+  color: var(--text-on-accent);
 }
 
 .gn-icon {
@@ -294,9 +294,6 @@
   }
   .gn-brand .gn-wordmark-short {
     font-size: 11px;
-  }
-  .gn-status #navStatusText {
-    font-size: 9px;
   }
   .gn-status #navStatusText {
     display: none;
@@ -969,7 +966,7 @@
   overflow: hidden;
   border: 1px solid var(--border-card);
   border-radius: var(--r-lg);
-  background: #0a0a0b; /* lit-ok: 视频画布深浅主题统一暗底 */
+  background: var(--stage-bg);
   aspect-ratio: 4 / 3;
 }
 .stage.level-warn {
@@ -1015,7 +1012,7 @@
   padding: 10px 14px;
   border-radius: var(--r-sm);
   background: rgba(0, 0, 0, 0.55);
-  color: #fff; /* lit-ok: 暗底浮层固定白字 */
+  color: var(--on-dark);
   font-size: var(--fs-caption);
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
@@ -1054,7 +1051,7 @@
   padding: 5px 12px;
   border-radius: var(--r-sm);
   background: rgba(0, 0, 0, 0.55);
-  color: #fff; /* lit-ok: 暗底胶囊固定白字 */
+  color: var(--on-dark);
   font-size: var(--fs-caption);
   font-weight: var(--fw-medium);
   white-space: nowrap;
@@ -1100,8 +1097,8 @@
   display: grid;
   place-items: center;
   padding: var(--sp-6);
-  background: rgba(10, 10, 11, 0.9); /* lit-ok: 视频遮罩近黑底 */
-  color: #fff; /* lit-ok: 近黑遮罩固定白字 */
+  background: rgba(10, 10, 11, 0.9);
+  color: var(--on-dark);
   text-align: center;
   transition: opacity var(--dur-base) var(--ease);
 }
@@ -1110,8 +1107,8 @@
 }
 
 .stage-overlay.is-translucent {
-  background: rgba(10, 10, 11, 0.42); /* lit-ok: 校准半透黑底 */
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7); /* lit-ok: 半透遮罩字阴影 */
+  background: rgba(10, 10, 11, 0.42);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7);
 }
 .stage-overlay h3 {
   margin-bottom: var(--sp-2);
@@ -1120,7 +1117,7 @@
 .stage-overlay p {
   max-width: 420px;
   margin: 0 auto;
-  color: rgba(255, 255, 255, 0.72); /* lit-ok: 暗遮罩次要白字 */
+  color: rgba(255, 255, 255, 0.72);
   font-size: var(--fs-body);
 }
 
@@ -1168,7 +1165,7 @@
   font-variant-numeric: tabular-nums;
 }
 .boot-step.is-active {
-  color: #fff; /* lit-ok: 当前启动步骤亮白 */
+  color: var(--on-dark);
 }
 .boot-step.is-active .boot-step-dot {
   background: var(--accent);
@@ -1212,7 +1209,7 @@
   stroke-linecap: round;
 }
 .calib-ring .track {
-  stroke: rgba(255, 255, 255, 0.16); /* lit-ok: 暗遮罩圆环底轨 */
+  stroke: rgba(255, 255, 255, 0.16);
 }
 .calib-ring .bar {
   stroke: var(--accent);
@@ -1791,7 +1788,7 @@ body.pro-mode .report-empty-hint .rp-empty-hint-basic {
     display: none !important;
   }
   body {
-    background: #fff; /* lit-ok: 打印强白底 */
+    background: var(--print-bg);
   }
   .card {
     border: none;
@@ -1804,7 +1801,7 @@ body.pro-mode .report-empty-hint .rp-empty-hint-basic {
   .ts-hero,
   .ts-section {
     padding: 0;
-    background: #fff; /* lit-ok: 打印强白底 */
-    color: #000; /* lit-ok: 打印强黑字 */
+    background: var(--print-bg);
+    color: var(--print-text);
   }
 }

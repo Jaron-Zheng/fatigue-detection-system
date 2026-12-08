@@ -9,7 +9,7 @@ export class TimeWindow {
     this.size = 0;
   }
 
-  // 改窗口时长；新容量更大时原地扩容，旧样本尽量留着
+  // 改窗口时长；新容量更大时重新分配缓冲，旧样本尽量留着
   setWindow(windowMs, maxHz = 60) {
     if (windowMs === this.windowMs) return;
     const cap = calcCap(windowMs, maxHz);
@@ -173,7 +173,6 @@ export class TimeWeightedWindow {
     this.intervals = [];
     this.lastTs = null;
     this.lastState = false;
-    this.validSampleCount = 0;
     this.validSampleTimes = [];
   }
 

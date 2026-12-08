@@ -68,7 +68,7 @@ ok(csvCell(undefined) === '', 'undefined 输出空串');
 checkConfigMerge();
 const { rec, calib } = runSimChain();
 
-console.log('\n[3] unreliable 无效数据门控');
+console.log('\n[4] unreliable 无效数据过滤');
 {
   const eng = new FusionEngine();
   const r = eng.evaluate(
@@ -91,7 +91,7 @@ checkSemanticVeto();
 checkNoFace(calib);
 checkTrendAdvice(calib);
 
-console.log('\n[7] 评测指标计算');
+console.log('\n[9] 评测指标计算');
 {
   const out = computeMetrics(
     [
@@ -124,7 +124,7 @@ console.log(`\n[regression-test] ${pass} passed, ${fail} failed\n`);
 process.exit(fail > 0 ? 1 : 0);
 
 function checkConfigMerge() {
-  console.log('\n[1.1] 本地配置安全合并与边界钳制');
+  console.log('\n[2] 本地配置安全合并与范围限制');
   const p0 = CONFIG.window.perclosSec;
   const a0 = CONFIG.fusion.emaAlpha;
 
@@ -147,20 +147,20 @@ function checkConfigMerge() {
         alarm: { byLevel: { mild: { cooldownMs: -1, beep: { freq: 99999, gain: 2 } } } },
       }),
   });
-  ok(CONFIG.calibration.durationSec === 2, 'durationSec=-999 收口到下界 2');
-  ok(CONFIG.calibration.minSamples === 1000, 'minSamples=999999 收口到上界 1000');
-  ok(CONFIG.window.maxSampleGapMs === 50, 'maxSampleGapMs=0 收口到下界 50');
-  ok(CONFIG.fusion.weights.perclos === 1, 'weights.perclos=5 收口到上界 1');
+  ok(CONFIG.calibration.durationSec === 2, 'durationSec=-999 限制到下界 2');
+  ok(CONFIG.calibration.minSamples === 1000, 'minSamples=999999 限制到上界 1000');
+  ok(CONFIG.window.maxSampleGapMs === 50, 'maxSampleGapMs=0 限制到下界 50');
+  ok(CONFIG.fusion.weights.perclos === 1, 'weights.perclos=5 限制到上界 1');
   ok(CONFIG.fusion.emaAlpha === 0.05, '合法区间内的 emaAlpha=0.05 保持原值');
-  ok(CONFIG.alarm.byLevel.mild.cooldownMs === 0, '通配路径 cooldownMs=-1 收口到 0');
-  ok(CONFIG.alarm.byLevel.mild.beep.freq === 4000, '嵌套通配路径 beep.freq=99999 收口到 4000');
-  ok(CONFIG.alarm.byLevel.mild.beep.gain === 1, '嵌套通配路径 beep.gain=2 收口到 1');
+  ok(CONFIG.alarm.byLevel.mild.cooldownMs === 0, '通配路径 cooldownMs=-1 限制到 0');
+  ok(CONFIG.alarm.byLevel.mild.beep.freq === 4000, '嵌套通配路径 beep.freq=99999 限制到 4000');
+  ok(CONFIG.alarm.byLevel.mild.beep.gain === 1, '嵌套通配路径 beep.gain=2 限制到 1');
 
   resetConfig();
 }
 
 function runSimChain() {
-  console.log('\n[2] 模拟主链路 (SimDriver -> Indicators -> Fusion -> Recorder)');
+  console.log('\n[3] 模拟主流程 (SimDriver -> Indicators -> Fusion -> Recorder)');
   const drv = new SimulatedDriver();
   const indEng = new IndicatorEngine();
   const fusEng = new FusionEngine();
@@ -205,7 +205,7 @@ function runSimChain() {
 }
 
 function checkCsvRoundTrip(recorder, cal) {
-  console.log('\n[4] CSV 导出与离线重算往返');
+  console.log('\n[5] CSV 导出与离线重算往返');
   const txt = recorder.toCSV();
   ok(txt.startsWith('\ufeff'), '导出的 CSV 带 UTF-8 BOM');
 
@@ -259,7 +259,7 @@ function checkCsvRoundTrip(recorder, cal) {
 }
 
 function checkSemanticVeto() {
-  console.log('\n[5] 语义否决（防止姿态引起的假闭眼）');
+  console.log('\n[6] 语义否决（防止姿态引起的假闭眼）');
   const cal = {
     earBaseline: 0.3,
     earCloseThresh: 0.22,
@@ -331,7 +331,7 @@ function checkSemanticVeto() {
 }
 
 function checkNoFace(cal) {
-  console.log('\n[6] 无人脸场景报告');
+  console.log('\n[7] 无人脸场景报告');
   const r = new SessionRecorder();
   const fEng = new FusionEngine();
   const iEng = new IndicatorEngine();
@@ -359,7 +359,7 @@ function checkNoFace(cal) {
 }
 
 function checkTrendAdvice(cal) {
-  console.log('\n[6b] 会话趋势与建议量化');
+  console.log('\n[8] 会话趋势与建议量化');
 
   const buildSum = (scores, percs, calOver = null) => {
     const r = new SessionRecorder();
@@ -439,7 +439,7 @@ function checkTrendAdvice(cal) {
 }
 
 function checkWindows() {
-  console.log('\n[8] TimeWindow 滑动窗口');
+  console.log('\n[10] TimeWindow 滑动窗口');
   const w = new TimeWindow(1000, 60);
   w.push(0, 1);
   w.push(500, 3);
@@ -485,7 +485,7 @@ function checkWindows() {
     .join(',');
   ok(seq0 === seq1, '扩大窗口后原有数据无丢失');
 
-  console.log('\n[9] TimeWeightedWindow 时间加权');
+  console.log('\n[11] TimeWeightedWindow 时间加权');
   const feed = (tw, a, b) => {
     for (let ts = 0; ts <= 1000; ts += a) tw.push(ts, false);
     for (let ts = 1000; ts <= 2000; ts += b) tw.push(ts, true);
@@ -521,7 +521,7 @@ function checkWindows() {
   iw.push(500, true);
   near(iw.ratio(), 0.5, 1e-9, 'interrupt 之后继续推数据占比正确');
 
-  console.log('\n[10] EventWindow 事件频率');
+  console.log('\n[12] EventWindow 事件频率');
   const ew = new EventWindow(60000);
   ew.push(1000, 120);
   ew.push(2000, 200);
@@ -539,7 +539,7 @@ function checkWindows() {
 }
 
 function checkAlarmBasic() {
-  console.log('\n[11] AlarmSystem 基础报警策略');
+  console.log('\n[13] AlarmSystem 基础报警策略');
   const alm = new AlarmSystem();
   const cd = CONFIG.alarm.byLevel.mild.cooldownMs;
 
@@ -563,7 +563,7 @@ function checkAlarmBasic() {
 }
 
 function checkMathAndPort() {
-  console.log('\n[12] 数值与工具函数');
+  console.log('\n[14] 数值与工具函数');
   near(normalizeAngle(190), -170, 1e-9, 'normalizeAngle(190) = -170');
   near(normalizeAngle(-190), 170, 1e-9, 'normalizeAngle(-190) = 170');
   near(normalizeAngle(180), 180, 1e-9, 'normalizeAngle(180) 落在右闭边界 180');
@@ -591,9 +591,9 @@ function checkMathAndPort() {
 
   ok(clamp(5, 0, 1) === 1 && clamp(-1, 0, 1) === 0, 'clamp 上下界截断正确');
 
-  console.log('\n[13] 服务端非法端口校验');
+  console.log('\n[15] 服务端非法端口校验');
   const srv = path.resolve(curDir, '../server/server.js');
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', NO_OPEN: '1' };
+  const env = { ...process.env, NO_OPEN: '1' };
 
   ['abc', '99999'].forEach((bad) => {
     let code = 0;
@@ -610,7 +610,7 @@ function checkMathAndPort() {
 }
 
 function checkRecorderCap(cal) {
-  console.log('\n[14] SessionRecorder 容量控制');
+  console.log('\n[16] SessionRecorder 容量控制');
   // 假时钟固定采样时间轴，免得循环耗时扰乱首条样本时间戳
   const rawNow = performance.now.bind(performance);
   let fakeTs = 0;
@@ -647,7 +647,7 @@ function checkRecorderCap(cal) {
 }
 
 function checkStateMachine() {
-  console.log('\n[15] 会话状态机');
+  console.log('\n[17] 会话状态机');
   const calArg = { calibration: { earBaseline: 0.3 } };
 
   {
@@ -733,7 +733,7 @@ function checkStateMachine() {
 }
 
 function checkAlarmLifecycle() {
-  console.log('\n[15b] 报警计数与恢复闭环');
+  console.log('\n[18] 报警计数与恢复状态');
   const alm = new AlarmSystem();
   const t0 = 10000;
 
@@ -777,7 +777,7 @@ function checkAlarmLifecycle() {
 }
 
 async function checkRenderLoop() {
-  console.log('\n[16] RenderLoop 主循环调度');
+  console.log('\n[19] RenderLoop 主循环调度');
   let n = 0;
   const loop = new RenderLoop({
     onFrame: () => {
@@ -820,18 +820,18 @@ async function checkRenderLoop() {
 }
 
 function checkReliabilityGate() {
-  console.log('\n[17] 可靠性门控（中途离座与画面质量）');
+  console.log('\n[20] 可靠性过滤（中途离座与画面质量）');
   ok(
     assessUnreliable({ facePresent: false, faceLostMs: 4000, faceLostRatio: 0.1 }).unreliable === true,
-    '连续丢脸超过阈值立刻判不可靠（先稳定追踪再离座的场景）'
+    '连续丢失人脸超过阈值立刻判不可靠（先稳定追踪再离座的场景）'
   );
   ok(
     assessUnreliable({ facePresent: false, faceLostMs: 1000, faceLostRatio: 0.1 }).unreliable === false,
-    '短暂丢脸（转头或遮挡）仍保持可信'
+    '短暂丢失人脸（转头或遮挡）仍保持可信'
   );
   ok(
     assessUnreliable({ facePresent: false, faceLostMs: 1000, faceLostRatio: 0.95 }).unreliable === true,
-    '累计丢脸比超过 0.5 兜底判不可靠'
+    '累计人脸丢失比例超过 0.5 时判不可靠'
   );
   ok(
     assessUnreliable({ facePresent: true, dataValid: false, qualityBadMs: 2000 }).unreliable === true,
@@ -865,7 +865,7 @@ function checkReliabilityGate() {
 }
 
 function checkReplaySync() {
-  console.log('\n[18] 趋势加速器与在线/离线分数一致性');
+  console.log('\n[21] 趋势加速器与在线/离线分数一致性');
   const st = advanceTrend(0, 100, 0);
   near(st.trendEma, CONFIG.fusion.trendAlpha * 100, 1e-9, '趋势 EMA 按 CONFIG.fusion.trendAlpha 更新');
   ok(
@@ -964,7 +964,7 @@ function checkReplaySync() {
 }
 
 function checkMiscCases() {
-  console.log('\n[19] ROC 端点、观测时钟、蜂鸣保护、滤波器复位与演示档位');
+  console.log('\n[22] ROC 端点、观测时钟、蜂鸣保护、滤波器复位与演示档位');
 
   // step=3 不能整除 100，仍要补 threshold=0 端点
   const roc = computeRocPr(
@@ -1028,7 +1028,7 @@ function checkMiscCases() {
 }
 
 function checkHistoryStore() {
-  console.log('\n[20] 会话历史存储');
+  console.log('\n[23] 会话历史存储');
   const mkSum = (i) => ({
     endedAt: new Date(1700000000000 + i * 1000).toISOString(),
     durationMs: 60000 + i,
@@ -1070,11 +1070,11 @@ function checkHistoryStore() {
 }
 
 function checkSingleSourceBounds() {
-  console.log('\n[21] 边界常量单源一致性');
+  console.log('\n[24] 公共边界常量检查');
   resetConfig();
 
   loadUserConfig({ getItem: () => JSON.stringify({ capture: { targetFps: 3 } }), removeItem() {} });
-  ok(CONFIG.capture.targetFps === MIN_CAPTURE_FPS, `targetFps=3 收口到下限 ${MIN_CAPTURE_FPS}`);
+  ok(CONFIG.capture.targetFps === MIN_CAPTURE_FPS, `targetFps=3 限制到下限 ${MIN_CAPTURE_FPS}`);
 
   loadUserConfig({ getItem: () => JSON.stringify({ capture: { targetFps: 60 } }), removeItem() {} });
   ok(CONFIG.capture.targetFps === 60, '合法 targetFps=60 保持不变');

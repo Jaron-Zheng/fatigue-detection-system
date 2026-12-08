@@ -8,7 +8,7 @@
 #define PackDir "..\_pack"
 
 [Setup]
-AppId={{B7F3E2A1-4D5C-6E7F-8A9B-0C1D2E3F4A5B}
+AppId={{615E212E-654F-4019-B7AA-423D1B535AC6}
 AppName={#Name}
 AppVersion={#Ver}
 AppVerName={#Name} v{#Ver}
@@ -56,7 +56,7 @@ Source: "{#Root}\web\manifest.json"; DestDir: "{app}\web"; Flags: ignoreversion
 Source: "{#Root}\web\sw.js"; DestDir: "{app}\web"; Flags: ignoreversion
 Source: "{#Root}\web\css\*"; DestDir: "{app}\web\css"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Root}\web\js\*"; DestDir: "{app}\web\js"; Flags: ignoreversion recursesubdirs createallsubdirs
-; 模型和 wasm 都在这里，大概 37M
+; 模型和 wasm 都在这里，约 26M
 Source: "{#Root}\web\vendor\*"; DestDir: "{app}\web\vendor"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 Source: "{#Root}\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -77,9 +77,3 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Com
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
-
-[Code]
-function InitializeSetup(): Boolean;
-begin
-  Result := True;
-end;

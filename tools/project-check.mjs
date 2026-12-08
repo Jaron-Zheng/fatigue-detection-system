@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 静态质量门禁：核对必需文件、JS 语法、HTML id 唯一性、安全基线、CSS 令牌与 SW 指纹
+// 静态检查：核对必需文件、JS 语法、HTML id 唯一性、基础安全项、CSS 变量与 SW 指纹
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,25 +46,25 @@ if (errs.length === prev) ok(`必需文件完整（${reqFiles.length} 项）`);
 checkSyntax();
 checkHtml();
 
-// 安全基线
+// 基础安全项
 prev = errs.length;
 const srvSrc = readStr('server/server.js');
 const cfgSrc = readStr('web/js/config.js');
 if (!srvSrc.includes('Content-Security-Policy')) fail('静态服务器缺少 CSP 安全响应头');
 if (!srvSrc.includes("decoded.includes('\\\\')")) fail('静态服务器未拦截含反斜杠的路径');
 if (!cfgSrc.includes('isUnsafeKey')) fail('配置合并逻辑缺少原型污染键过滤');
-if (errs.length === prev) ok('安全基线检查通过');
+if (errs.length === prev) ok('基础安全项检查通过');
 
-// CSS 令牌
+// CSS 变量
 const sheets = ['base.css', 'components.css', 'layout.css', 'motion.css'];
 let cssBad = 0;
 sheets.forEach((s) => {
   for (const h of scanLiterals(readStr(`web/css/${s}`))) {
-    fail(`硬编码颜色绕开设计令牌：web/css/${s}:${h.line} ${h.match}（请改用令牌或加 lit-ok 注释）`);
+    fail(`硬编码颜色未使用 CSS 变量：web/css/${s}:${h.line} ${h.match}（请改用变量或加 lit-ok 注释）`);
     cssBad++;
   }
 });
-if (cssBad === 0) ok(`设计令牌一致性通过（${sheets.length} 个样式文件无硬编码颜色）`);
+if (cssBad === 0) ok(`CSS 颜色变量检查通过（${sheets.length} 个样式文件无硬编码颜色）`);
 
 // SW 预缓存
 const swSrc = readStr('web/sw.js');

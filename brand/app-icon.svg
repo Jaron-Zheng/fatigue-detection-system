@@ -2,7 +2,7 @@
   <!-- 仪表盘 · GAUGE — 应用图标母版（透明底）
        与概览页左上角导航 logo (#i-gauge) 同源：
        半圆仪表弧 + 指针，无背景色，透明底
-       灰色弧线轨道 + Action Blue 填充弧 + 白色指针 + 中心轴 -->
+       灰色弧线轨道 + Action Blue 填充弧 + 深灰色指针 + 中心轴 -->
   <!-- 仪表弧轨道（灰色） -->
   <path d="M96 380 A160 160 0 0 1 416 380"
         fill="none" stroke="#86868b" stroke-width="36" stroke-linecap="round"/>

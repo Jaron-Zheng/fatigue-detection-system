@@ -15,7 +15,7 @@ const okRe = /lit-ok\s*:/;
 // 黑白和暗色遮罩不随主题变，直接跳过
 const neutralRe = /^rgba?\(\s*(?:0\s*,\s*0\s*,\s*0|255\s*,\s*255\s*,\s*255|10\s*,\s*10\s*,\s*11)\s*,/;
 
-// 扫一遍 CSS 文本，挑出没走设计令牌也没标 lit-ok 的硬编码颜色
+// 扫描 CSS 文本，找出未用 CSS 变量且未标 lit-ok 的硬编码颜色
 export function scanLiterals(source) {
   const hits = [];
   const lines = source.split('\n');
@@ -75,12 +75,12 @@ function stripComment(line, inCmt) {
 
 const doSelfTest = () => {
   const sample = [
-    '.bad1 { color: #e5322d; }                       /* 应被拦截：语义色字面量 */',
-    '.bad2 { box-shadow: 0 0 8px rgba(0, 113, 227, 0.4); } /* 应被拦截：强调色 RGB 复述 */',
+    '.bad1 { color: #e5322d; }                       /* 应拦截：直接写的十六进制颜色 */',
+    '.bad2 { box-shadow: 0 0 8px rgba(0, 113, 227, 0.4); } /* 应拦截：直接写的 rgba 颜色 */',
     '/* 注释里的 #ffffff 不算 */',
-    '.ok1 { color: rgba(var(--danger-rgb), 0.42); } /* 令牌引用，放行 */',
+    '.ok1 { color: rgba(var(--danger-rgb), 0.42); } /* CSS 变量引用，放行 */',
     '.ok2 { background: rgba(0, 0, 0, 0.44); }      /* 中性黑，放行 */',
-    '.ok3 { color: #fff; /* lit-ok: 白字测试 */ }    /* 人工裁决，放行 */',
+    '.ok3 { color: #fff; /* lit-ok: 白字测试 */ }    /* 已标 lit-ok 豁免，放行 */',
   ].join('\n');
 
   const hits = scanLiterals(sample);

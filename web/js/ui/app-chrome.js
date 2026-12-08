@@ -157,6 +157,4 @@ export class AppChrome {
     toggleClass(this.video, 'mirrored', CONFIG.render.mirror);
     $('#hud').style.opacity = CONFIG.render.showMetricsHud ? '1' : '0';
   }
-
-  renderEnv() {}
 }

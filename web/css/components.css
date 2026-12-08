@@ -63,7 +63,7 @@
 }
 .btn-danger {
   background: var(--danger);
-  color: #fff; /* lit-ok: 危险态纯色底配白字 */
+  color: var(--text-on-accent);
 }
 .btn-outline {
   border: 1px solid var(--border-card);
@@ -106,7 +106,7 @@
 }
 .btn-icon.is-on {
   background: var(--btn-bg);
-  color: #fff; /* lit-ok: 激活态纯色底配白图标 */
+  color: var(--text-on-accent);
 }
 
 .card {
@@ -246,7 +246,7 @@
   height: 27px;
   border: 1px solid var(--border-card);
   border-radius: 50%;
-  background: #fff; /* lit-ok: 开关圆钮固定白底 */
+  background: var(--control-thumb);
   box-shadow: none;
   pointer-events: none;
   transition:
@@ -254,7 +254,7 @@
     border-color var(--dur-fast) var(--ease);
 }
 .switch input:checked ~ .switch-track {
-  background: #34c759; /* lit-ok: 开关打开绿轨 */
+  background: var(--switch-on);
 }
 .switch input:checked ~ .switch-thumb {
   border-color: transparent;
@@ -310,7 +310,7 @@
   height: 26px;
   border: 2px solid var(--accent);
   border-radius: 50%;
-  background: #fff; /* lit-ok: 滑块圆点固定白 */
+  background: var(--control-thumb);
   box-shadow: none;
   cursor: grab;
   transition: transform var(--dur-fast) var(--ease-spring);
@@ -324,7 +324,7 @@
   height: 26px;
   border: 2px solid var(--accent);
   border-radius: 50%;
-  background: #fff; /* lit-ok: Firefox 滑块圆点固定白 */
+  background: var(--control-thumb);
   box-shadow: none;
   cursor: grab;
 }
@@ -633,7 +633,7 @@ body.pro-mode .metric-grid .metric:nth-last-child(-n + 2) {
   height: 20px;
   border-radius: var(--r-xs);
   background: var(--info);
-  color: #fff; /* lit-ok: 提示小方块图标固定白字 */
+  color: var(--text-on-accent);
   font-size: 12px;
   font-weight: var(--fw-medium);
 }
@@ -967,19 +967,19 @@ select.select:focus {
 .pill.is-on {
   border-color: transparent;
   background: var(--btn-bg);
-  color: #fff; /* lit-ok: 选中胶囊固定白字 */
+  color: var(--text-on-accent);
   box-shadow: none;
 }
 .pill-primary {
   border-color: transparent;
   background: var(--btn-bg);
-  color: #fff; /* lit-ok: 主胶囊固定白字 */
+  color: var(--text-on-accent);
   box-shadow: none;
 }
 .pill-solid {
   border-color: transparent;
   background: var(--btn-bg);
-  color: #fff; /* lit-ok: 实心胶囊固定白字 */
+  color: var(--text-on-accent);
   box-shadow: none;
 }
 .pill-danger {
@@ -1118,5 +1118,5 @@ body.pro-mode tr.pro-only {
 
 #btnProMode.is-on {
   background: var(--btn-bg);
-  color: #fff; /* lit-ok: 专业模式激活白字 */
+  color: var(--text-on-accent);
 }

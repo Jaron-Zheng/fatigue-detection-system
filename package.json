@@ -8,7 +8,7 @@
     "start": "node server/server.js",
     "serve": "node server/server.js --no-open",
     "vendor": "node tools/fetch-vendor.js",
-    "check": "node --experimental-vm-modules tools/project-check.mjs",
+    "check": "node tools/project-check.mjs",
     "test": "node tools/regression-test.mjs",
     "test:integration": "node tools/integration-test.mjs",
     "verify": "npm run check && npm run test",
