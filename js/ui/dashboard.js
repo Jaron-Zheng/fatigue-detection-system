@@ -233,7 +233,7 @@ export class Dashboard {
 
     setText(dom.vHeadDev, (ind.headDevRatio * 100).toFixed(1));
     state = markMu(dom.mHeadDev, mu.headDev);
-    const headText = ind.headDeviateMs > 0 ? `已偏离 ${(ind.headDeviateMs / 1000).toFixed(1)} 秒` : '头部朝向前方';
+    const headText = ind.headDeviateMs > 0 ? `已偏离 ${(ind.headDeviateMs / 1000).toFixed(1)} 秒` : '姿态正常';
     setText(dom.sHeadDev, addHighTag(state, headText));
     paintBar(dom.kHeadDev, mu.headDev, state);
 

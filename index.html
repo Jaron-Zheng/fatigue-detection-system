@@ -991,14 +991,12 @@
                 <canvas id="overlay" aria-hidden="true"></canvas>
 
                 <div id="hud" class="hud">
-                  <div class="hud-row"><span>眼睛闭合</span><b id="hudClosure" class="tnum">--</b></div>
-                  <div class="hud-row pro-only">
-                    <span>眼睛开合度（EAR 原始值）</span><b id="hudEar" class="tnum">--</b>
-                  </div>
-                  <div class="hud-row pro-only"><span>嘴巴张开度</span><b id="hudMar" class="tnum">--</b></div>
-                  <div class="hud-row pro-only"><span>抬头低头</span><b id="hudPitch" class="tnum">--</b></div>
-                  <div class="hud-row pro-only"><span>左右转头</span><b id="hudYaw" class="tnum">--</b></div>
-                  <div class="hud-row pro-only"><span>头部倾斜</span><b id="hudRoll" class="tnum">--</b></div>
+                  <div class="hud-row"><span>眼睑闭合度</span><b id="hudClosure" class="tnum">--</b></div>
+                  <div class="hud-row pro-only"><span>EAR 眼纵横比</span><b id="hudEar" class="tnum">--</b></div>
+                  <div class="hud-row pro-only"><span>MAR 嘴纵横比</span><b id="hudMar" class="tnum">--</b></div>
+                  <div class="hud-row pro-only"><span>俯仰角 Pitch</span><b id="hudPitch" class="tnum">--</b></div>
+                  <div class="hud-row pro-only"><span>偏航角 Yaw</span><b id="hudYaw" class="tnum">--</b></div>
+                  <div class="hud-row pro-only"><span>滚转角 Roll</span><b id="hudRoll" class="tnum">--</b></div>
                 </div>
 
                 <div class="stage-badges">
@@ -1119,9 +1117,6 @@
                   </div>
                   <span id="fusionSum" class="badge">合计 0.0 分</span>
                 </div>
-                <p class="t-caption" style="margin-bottom: 12px">
-                  每项指标经隶属函数归一化到 0–1，再乘以权重后累加，条形长度即该指标对当前疲劳指数的实际贡献。
-                </p>
                 <div id="contribList"></div>
               </div>
             </div>
@@ -1158,7 +1153,7 @@
                     <div class="metric-spark"><i id="kClosure" style="width: 0%"></i></div>
                   </div>
                   <div id="mYawn" class="metric">
-                    <div class="metric-label">打哈欠</div>
+                    <div class="metric-label">哈欠次数</div>
                     <div class="metric-value">
                       <span id="vYawn" class="tnum">0</span><span class="metric-unit">次</span>
                     </div>
@@ -1180,7 +1175,7 @@
                     <div class="metric-spark"><i id="kMicro" style="width: 0%"></i></div>
                   </div>
                   <div id="mNod" class="metric">
-                    <div class="metric-label">点头</div>
+                    <div class="metric-label">点头次数</div>
                     <div class="metric-value">
                       <span id="vNod" class="tnum">0</span><span class="metric-unit">次</span>
                     </div>
@@ -1196,7 +1191,7 @@
                     <div class="metric-value">
                       <span id="vHeadDev" class="tnum">0.0</span><span class="metric-unit">%</span>
                     </div>
-                    <div id="sHeadDev" class="metric-sub">头部偏离前方</div>
+                    <div id="sHeadDev" class="metric-sub">头部姿态偏离</div>
                     <div class="metric-spark"><i id="kHeadDev" style="width: 0%"></i></div>
                   </div>
                   <div id="mBlink" class="metric">
@@ -1305,20 +1300,9 @@
             </div>
           </div>
 
-          <nav id="rpAnchors" class="report-anchors no-print" aria-label="报告目录">
-            <a href="#cardSummary" data-anchor="cardSummary" class="rp-anchor rp-data">检测概要</a>
-            <a href="#cardChart" data-anchor="cardChart" class="rp-anchor rp-data">全程曲线</a>
-            <a href="#cardAdvice" data-anchor="cardAdvice" class="rp-anchor rp-data">分析与建议</a>
-            <a href="#cardHistory" data-anchor="cardHistory" class="rp-anchor">历史会话</a>
-            <a href="#cardSensitivity" data-anchor="cardSensitivity" class="rp-anchor pro-only">敏感性分析</a>
-            <a href="#cardReplay" data-anchor="cardReplay" class="rp-anchor pro-only">离线复现</a>
-            <a href="#cardEvaluation" data-anchor="cardEvaluation" class="rp-anchor pro-only">视频评测</a>
-            <a href="#cardParams" data-anchor="cardParams" class="rp-anchor pro-only rp-data">参数与环境</a>
-          </nav>
-
           <div id="rpEmpty" class="card rp-empty no-print report-empty" hidden>
             <h2 class="t-title report-empty-title">还没有检测记录</h2>
-            <p class="t-secondary report-empty-sub">完成一次检测后，这里会生成完整的疲劳分析报告。</p>
+            <p class="t-secondary report-empty-sub">完成一次检测后在此生成报告。</p>
             <div class="report-empty-actions">
               <button id="rpEmptyStart" type="button" class="btn btn-primary btn-lg">
                 <svg width="18" height="18" aria-hidden="true"><use href="#i-play"></use></svg>
@@ -1330,19 +1314,15 @@
               </button>
             </div>
             <p id="rpEmptyLabHint" class="t-caption report-empty-hint">
-              <span class="pro-only"
-                >没有摄像头也可以使用：下方“离线复现”可导入会话 CSV
-                重跑判定流程，“视频离线评测”可用录制视频评估准确率。</span
-              >
+              <span class="pro-only">下方可直接使用离线复现与视频评测。</span>
               <span class="rp-empty-hint-basic"
-                >离线分析工具（离线复现 / 视频评测 / 敏感性分析）无需实时检测记录，
-                <button id="rpEmptyProMode" type="button" class="link-btn">开启专业模式</button>后即可在此页使用。</span
+                ><button id="rpEmptyProMode" type="button" class="link-btn">开启专业模式</button>可使用离线复现与视频评测。</span
               >
             </p>
           </div>
 
           <div class="report-grid">
-            <div id="cardSummary" class="card rp-data">
+            <div class="card rp-data">
               <div class="card-head">
                 <div class="card-title">检测概要</div>
                 <span id="rpLevelBadge" class="badge">--</span>
@@ -1411,7 +1391,7 @@
               <p id="rpAlarmNote" class="t-caption" style="margin-top: 10px" hidden></p>
             </div>
 
-            <div id="cardChart" class="card rp-data span-full">
+            <div class="card rp-data span-full">
               <div class="card-head">
                 <div class="card-title">全程疲劳指数曲线</div>
                 <div class="legend">
@@ -1425,7 +1405,7 @@
               </div>
             </div>
 
-            <div id="cardAdvice" class="card rp-data span-full">
+            <div class="card rp-data span-full">
               <div class="card-head"><div class="card-title">分析与建议</div></div>
               <div id="rpAdvice" class="advice-list"></div>
             </div>
@@ -1440,12 +1420,9 @@
                   <svg width="16" height="16" aria-hidden="true"><use href="#i-trash"></use></svg>清空历史
                 </button>
               </div>
-              <p id="historyEmpty" class="t-caption" style="margin-bottom: 2px" hidden>
-                暂无历史会话记录：完成一次检测并生成报告后，这里会自动保存文字摘要。
-              </p>
+              <p id="historyEmpty" class="t-caption" style="margin-bottom: 2px" hidden>暂无历史记录。</p>
               <p class="t-caption" style="margin-bottom: 10px">
-                本机浏览器内保存最近 <span id="historyCap">10</span> 次会话的文字摘要（不含影像与逐帧数据）；
-                完整数据请用导出功能保存。
+                本机保存最近 <span id="historyCap">10</span> 次摘要。
               </p>
               <div id="historyTableWrap" class="report-event-table-wrap" hidden>
                 <table class="tbl">
@@ -1472,8 +1449,7 @@
                 <span class="badge badge-info">离线分析</span>
               </div>
               <p class="t-caption" style="margin-bottom: 10px">
-                将本次会话的指标序列在多组参数下离线重算，观察不同阈值对判定结果的影响。
-                结论对参数波动不敏感的区间称为<b>稳定平台区</b>，可用于校验默认参数是否稳健。
+                在多组候选参数下离线重算当前会话，观察判定结果变化。
               </p>
               <p id="sensDesc" class="t-caption" style="margin-bottom: 14px"></p>
               <div class="lab-actions no-print">
@@ -1505,16 +1481,13 @@
                 </div>
                 <span id="replayBadge" class="badge">未导入</span>
               </div>
-              <p class="t-caption" style="margin-bottom: 14px">
-                导入本系统导出的会话
-                CSV，使用<b>完全相同的融合算法</b>离线重算并输出结论，便于复现历史记录或在无摄像头环境下验证判定过程。
-              </p>
+              <p class="t-caption" style="margin-bottom: 14px">导入导出的会话 CSV，离线重算并复现结论。</p>
               <div class="lab-picker no-print">
                 <input id="fileReplay" type="file" accept=".csv,text/csv" style="display: none" />
                 <button id="btnPickReplay" type="button" class="btn btn-secondary btn-sm">
                   <svg width="16" height="16" aria-hidden="true"><use href="#i-upload"></use></svg>选择会话 CSV 文件
                 </button>
-                <span id="replayInfo" class="t-caption">尚未导入文件。</span>
+                <span id="replayInfo" class="t-caption">未选择文件</span>
               </div>
               <div id="replayResult" style="margin-top: 14px"></div>
             </div>
@@ -1528,9 +1501,7 @@
                 <span id="evalBadge" class="badge badge-info">未导入视频</span>
               </div>
               <p class="t-caption" style="margin-bottom: 14px">
-                导入录制好的视频，按<b>固定步长</b>逐帧跑完整算法管线（与实时检测同一套代码），
-                再与你的人工标注比对，输出混淆矩阵、灵敏度、特异度与响应延迟。
-                固定步长保证结果与主机性能无关、可复现。视频只在本机解码，不会上传。
+                导入本地视频按固定步长运行完整算法，与人工标注比对输出准确率指标。
               </p>
 
               <div class="lab-picker no-print">
@@ -1538,7 +1509,7 @@
                 <button id="btnPickVideo" type="button" class="btn btn-secondary btn-sm">
                   <svg width="16" height="16" aria-hidden="true"><use href="#i-video"></use></svg>选择视频文件
                 </button>
-                <span id="videoInfo" class="t-caption">尚未选择。建议 MP4（H.264），时长 2–5 分钟</span>
+                <span id="videoInfo" class="t-caption">未选择视频（建议 MP4，2–5 分钟）</span>
               </div>
 
               <div id="evalWorkspace" hidden style="margin-top: 16px">
@@ -1559,10 +1530,7 @@
                         <div class="card-title" style="font-size: var(--fs-body)">时间区间标注</div>
                         <span id="annotCoverage" class="badge">已标注 0.0 秒</span>
                       </div>
-                      <p class="t-caption" style="margin-bottom: 12px">
-                        播放视频，在状态发生变化的时刻点“设为起点 /
-                        终点”，再选择对应标签加入区间，用于与算法输出进行比对。
-                      </p>
+                      <p class="t-caption" style="margin-bottom: 12px">播放视频，标记起止时刻并添加对应标签。</p>
                       <div
                         id="annotTimeline"
                         style="
@@ -1619,10 +1587,7 @@
                       </div>
                       <div id="evalSliders"></div>
                       <div class="field-row" style="margin-top: 14px">
-                        <div>
-                          <div class="field-label">疲劳判定起始等级</div>
-                          <div class="field-desc">从哪一级起算作“疲劳”正类</div>
-                        </div>
+                        <div class="field-label">疲劳判定起始等级</div>
                         <select id="selPositiveFrom" class="select">
                           <option value="mild" selected>轻度及以上</option>
                           <option value="moderate">中度及以上</option>
@@ -1650,12 +1615,9 @@
                     </div>
 
                     <div class="card card-compact" style="margin-top: 16px">
-                      <div class="card-head" style="margin-bottom: 10px">
+                      <div class="card-head" style="margin-bottom: 12px">
                         <div class="card-title" style="font-size: var(--fs-body)">标注存档</div>
                       </div>
-                      <p class="t-caption" style="margin-bottom: 12px">
-                        标注结果可导出保存，下次换参数重跑不必重新标。
-                      </p>
                       <div class="controls-group">
                         <input id="fileAnnot" type="file" accept=".json,application/json" style="display: none" />
                         <button id="btnExportAnnot" type="button" class="btn btn-secondary btn-sm">
@@ -1673,7 +1635,7 @@
               </div>
             </div>
 
-            <div id="cardParams" class="card pro-only span-full rp-data">
+            <div class="card pro-only span-full rp-data">
               <div class="card-head"><div class="card-title">检测参数与环境</div></div>
               <div class="tbl-scroll"><table id="rpParams" class="tbl"></table></div>
             </div>
@@ -1705,30 +1667,21 @@
         <div class="field-group">
           <div class="group-title">提醒方式</div>
           <div class="field-row">
-            <div>
-              <div class="field-label">声音与闪屏提醒</div>
-              <div class="field-desc">越困提醒越强烈</div>
-            </div>
+            <div class="field-label">声音与闪屏提醒</div>
             <label class="switch">
               <input id="swAlarm" type="checkbox" aria-label="声音与闪屏提醒" checked />
               <span class="switch-track"></span><span class="switch-thumb"></span>
             </label>
           </div>
           <div class="field-row">
-            <div>
-              <div class="field-label">语音提示</div>
-              <div class="field-desc">用说话的方式提醒你休息</div>
-            </div>
+            <div class="field-label">语音提示</div>
             <label class="switch">
               <input id="swSpeech" type="checkbox" aria-label="语音提示" checked />
               <span class="switch-track"></span><span class="switch-thumb"></span>
             </label>
           </div>
           <div class="field-row">
-            <div>
-              <div class="field-label">听一下提醒声</div>
-              <div class="field-desc">可选级别，对应强度的提醒声各播一次</div>
-            </div>
+            <div class="field-label">试听提醒声</div>
             <button id="btnTestAlarm" type="button" class="btn btn-secondary btn-sm">
               <svg width="16" height="16" aria-hidden="true"><use href="#i-sound"></use></svg>试听
             </button>
@@ -1740,31 +1693,28 @@
           <div class="field-row">
             <div>
               <div class="field-label">摄像头</div>
-              <div class="field-desc">换了之后需要重新做一次个人校准</div>
+              <div class="field-desc">切换后自动重新校准</div>
             </div>
             <select id="selCamera" class="select" aria-label="摄像头选择"></select>
           </div>
           <div class="field-row">
-            <div><div class="field-label">在脸上显示识别点</div></div>
+            <div class="field-label">面部特征点叠加</div>
             <label class="switch">
-              <input id="swMesh" type="checkbox" aria-label="在脸上显示识别点" checked />
+              <input id="swMesh" type="checkbox" aria-label="面部特征点叠加" checked />
               <span class="switch-track"></span><span class="switch-thumb"></span>
             </label>
           </div>
           <div class="field-row">
-            <div>
-              <div class="field-label">画面左右翻转</div>
-              <div class="field-desc">像照镜子一样，动作更好对应</div>
-            </div>
+            <div class="field-label">画面镜像翻转</div>
             <label class="switch">
-              <input id="swMirror" type="checkbox" aria-label="画面左右翻转" checked />
+              <input id="swMirror" type="checkbox" aria-label="画面镜像翻转" checked />
               <span class="switch-track"></span><span class="switch-thumb"></span>
             </label>
           </div>
           <div class="field-row pro-only">
             <div>
               <div class="field-label">推理模式</div>
-              <div class="field-desc">GPU 更快，CPU 兼容性更好</div>
+              <div class="field-desc">GPU 更快 / CPU 兼容性更好</div>
             </div>
             <div id="segDelegate" class="segmented" role="tablist">
               <button type="button" role="tab" data-v="GPU" aria-selected="true">GPU</button>
@@ -1778,7 +1728,7 @@
           <div class="field-row">
             <div>
               <div class="field-label">演示模式</div>
-              <div class="field-desc">无需摄像头，按模拟过程体验完整检测流程</div>
+              <div class="field-desc">无摄像头模拟体验</div>
             </div>
             <label class="switch">
               <input id="swSimulate" type="checkbox" aria-label="演示模式" />
@@ -1786,10 +1736,7 @@
             </label>
           </div>
           <div class="field-row">
-            <div>
-              <div class="field-label">演示起始阶段</div>
-              <div class="field-desc">完整演示约 2.5 分钟；如需快速体验报警可从中度开始</div>
-            </div>
+            <div class="field-label">演示起始阶段</div>
             <select id="selDemoStart" class="select" aria-label="演示起始阶段">
               <option value="awake" selected>清醒（完整演示）</option>
               <option value="mild">轻度疲劳</option>
@@ -1798,9 +1745,7 @@
           </div>
           <div class="field-row is-stacked">
             <div class="field-label">快捷演示链接</div>
-            <div class="field-desc">
-              在地址栏末尾添加 <code>?demo=moderate</code> 可直接启动演示（可选 awake / mild / moderate）
-            </div>
+            <div class="field-desc">地址后加 <code>?demo=moderate</code> 可直接启动</div>
           </div>
         </div>
 

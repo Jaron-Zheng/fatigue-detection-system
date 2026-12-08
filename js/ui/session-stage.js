@@ -24,10 +24,7 @@ export class SessionStage {
   }
 
   showIdle(onStart) {
-    this._showPanel(
-      '准备就绪',
-      `开启摄像头后，系统会先进行约 ${CONFIG.calibration.durationSec} 秒个人基线校准，随后进入实时检测。`
-    );
+    this._showPanel('准备就绪', `开启摄像头，完成 ${CONFIG.calibration.durationSec} 秒校准后开始检测。`);
     this._makeBtn({
       className: 'btn btn-secondary',
       text: '开始检测',
@@ -37,7 +34,7 @@ export class SessionStage {
   }
 
   showBoot() {
-    this._showPanel('正在准备视觉引擎', '模型和摄像头均在本机启动，不会上传任何影像数据。', {
+    this._showPanel('正在准备视觉引擎', '本地启动中，画面不上传。', {
       translucent: true,
       steps: true,
     });
@@ -90,7 +87,7 @@ export class SessionStage {
     this.bar.style.strokeDashoffset = String(circ * left);
 
     const remSec = Math.max(0, Math.ceil(CONFIG.calibration.durationSec * left));
-    const tip = faceOk ? calibTip() : '还没看到你的脸，倒计时已暂停。请让面部完整进入画面，光线不要太暗。';
+    const tip = faceOk ? calibTip() : '未检测到人脸，请正对镜头并保持光线充足。';
     setText(this.num, String(remSec));
     setText(this.text, tip);
   }
@@ -108,7 +105,7 @@ export class SessionStage {
   }
 
   showPaused() {
-    this._showPanel('检测已暂停', '按空格键或点“继续”恢复检测。暂停期间不计入统计。');
+    this._showPanel('检测已暂停', '按空格键或点“继续”恢复。');
   }
 
   showError(message, { onRetry, onSimulate }) {
@@ -200,5 +197,5 @@ export class SessionStage {
 }
 
 function calibTip() {
-  return `请正视摄像头，保持自然睁眼（约 ${CONFIG.calibration.durationSec} 秒）。系统正在记录你平时睁眼的样子，作为判断闭眼的个人标准。`;
+  return `请正视摄像头，自然睁眼约 ${CONFIG.calibration.durationSec} 秒。`;
 }

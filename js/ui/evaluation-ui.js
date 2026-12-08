@@ -173,7 +173,6 @@ export class EvaluationPanel {
       if (!ws || ws.hidden) return;
       const tag = e.target && e.target.tagName;
       if (/^(INPUT|SELECT|TEXTAREA|BUTTON|A|SUMMARY)$/.test(tag || '')) return;
-      if (e.target && e.target.closest && e.target.closest('.history-row')) return;
 
       if (e.key === '[') {
         e.preventDefault();
@@ -501,9 +500,7 @@ export class EvaluationPanel {
     wrap.appendChild(
       el('p.t-caption', {
         style: { marginTop: '8px' },
-        text:
-          `FN（漏报）是安全相关系统最需要关注的一格：这段时间你确实疲劳，但系统没有报警。` +
-          `FP（误报）影响使用体验但不涉及安全。`,
+        text: 'FN 为漏报（实际疲劳未报警），FP 为误报。',
       })
     );
 

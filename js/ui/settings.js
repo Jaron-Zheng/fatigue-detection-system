@@ -188,7 +188,7 @@ export class SettingsPanel {
     const arr = Object.values(CONFIG.fusion.weights);
     let total = 0;
     for (const v of arr) total += v;
-    this.weightSumEl.textContent = `权重合计 ${total.toFixed(2)}，计算时会自动归一化（各项 ÷ 合计）。`;
+    this.weightSumEl.textContent = `当前合计 ${total.toFixed(2)}（自动归一化）`;
   }
 
   _bindEvents() {

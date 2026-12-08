@@ -90,10 +90,6 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .card.interactive:not(.no-hover):active {
-    transform: scale(0.99);
-  }
-
   .pill,
   .btn,
   button[class*='pill'] {

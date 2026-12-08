@@ -1,7 +1,6 @@
 // 报告页离线分析面板：参数敏感性、权重消融与 CSV 离线复现
 import { $, el, clear, setText } from '../util/dom.js';
 import { fmtDuration } from '../util/math.js';
-import { CONFIG } from '../config.js';
 import { SENSITIVITY_PARAMS, runSensitivity, runAblation, replaySession, parseSessionCsv } from '../core/analysis.js';
 import { downloadFile, timestampName, csvCell } from '../core/recorder.js';
 import { toastOk, toastWarn, toastError } from './toast.js';
@@ -136,30 +135,24 @@ export class AnalysisPanel {
     if (res.type === 'monotonic') {
       const dir = res.slope < 0 ? '下降' : '上升';
       notes.push(
-        `该参数为单调权衡型：取值每增加 1${res.unit || ''}，疲劳时间占比约${dir} ` +
-          `${Math.abs(res.slope).toFixed(2)} 个百分点。它不存在“稳定平台区”，` +
-          `也没有客观最优值：取低值预警更早但虚警更多，取高值更稳但可能漏报。` +
-          `当前默认值 ${fmtNum(res.current)}${res.unit || ''}，默认取向偏向提前预警。`
+        `单调权衡型参数：每增 1${res.unit || ''} 疲劳占比约${dir} ${Math.abs(res.slope).toFixed(2)}%，` +
+          `当前默认 ${fmtNum(res.current)}${res.unit || ''}。`
       );
     } else if (res.plateau) {
       const inRange = res.current >= res.plateau.from && res.current <= res.plateau.to;
       notes.push(
-        `稳定平台区约为 ${fmtNum(res.plateau.from)} – ${fmtNum(res.plateau.to)}（共 ${res.plateau.count} 个候选值结论一致），` +
-          `当前默认值 ${fmtNum(res.current)} ${inRange ? '落在该区间内，说明结论对参数扰动不敏感' : '未落在该区间内，建议复核默认值'}。`
+        `稳定平台区 ${fmtNum(res.plateau.from)}–${fmtNum(res.plateau.to)}（${res.plateau.count} 组结论一致），` +
+          `当前默认值 ${fmtNum(res.current)}${inRange ? '在区间内' : '不在区间内'}。`
       );
     } else {
-      notes.push('未识别出明显的稳定平台区：结论对该参数较敏感，调整时建议结合实际场景验证。');
+      notes.push('结论对该参数较敏感，未出现明显稳定平台区。');
     }
 
     let overrideSum = 0;
     for (let i = 0; i < res.rows.length; i++) overrideSum += res.rows[i].overrideRatio;
     const overrideMean = overrideSum / res.rows.length;
     if (overrideMean > 0.25) {
-      notes.push(
-        `本次会话中安全兜底规则平均生效 ${(overrideMean * 100).toFixed(0)}% 的时间（存在多次危险闭眼），` +
-          `分数在这些时段被直接钳制，因此该参数的影响被部分掩盖。` +
-          `若要单独考察此参数，建议改用一段不含危险闭眼（持续闭眼均短于 ${(CONFIG.event.criticalClosureMs / 1000).toFixed(1)}s）的会话数据。`
-      );
+      notes.push(`安全兜底生效占比 ${(overrideMean * 100).toFixed(0)}%，部分掩盖了该参数的影响。`);
     }
 
     const first = res.rows[0];
@@ -253,22 +246,11 @@ export class AnalysisPanel {
     if (idle.length) {
       wrap.appendChild(
         el('div.advice-item', {
-          text:
-            `以下指标在本次会话中贡献为零：${idle.map((item) => item.label).join('、')}。` +
-            `这通常说明该行为在本段数据里没有出现（例如驾驶员全程没有打哈欠），` +
-            `而不是指标本身无效，不能据此删除该指标。`,
+          text: `本次未触发以下指标：${idle.map((item) => item.label).join('、')}（未出现对应行为，非指标失效）。`,
         })
       );
     }
-    wrap.appendChild(
-      el('div.advice-item', {
-        text:
-          '方法说明：消融采用“扣除贡献”语义，分母保持完整权重之和，因此 Δ 必然为负或零。' +
-          '若改用“权重置零后重新归一化”，权重会被重新分配给其他指标，可能出现移除某项后分数反而升高的反直觉结果。' +
-          '消融结论依赖具体会话内容，建议在多种典型场景下分别对比。',
-      })
-    );
-    setText($('#sensDesc'), '权重消融实验：逐项扣除某指标的贡献，观察会话结论如何变化。');
+    setText($('#sensDesc'), '权重消融实验：逐项扣除某指标贡献，观察结论变化。');
     toastOk('消融实验完成', `已对 ${res.rows.length} 个指标逐项评估`);
   }
 
