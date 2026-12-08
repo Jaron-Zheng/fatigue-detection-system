@@ -1,6 +1,7 @@
 // 应用入口，负责串起摄像头/模拟源、单帧推理链路、状态机与各视图模块
 import { CONFIG, loadUserConfig } from './config.js';
 import { $, setText, setAttr } from './util/dom.js';
+import { fmtDuration } from './util/math.js';
 import { TimeWindow } from './util/ring-buffer.js';
 
 import { SessionStateMachine, SessionState, SessionEvent } from './core/session-state-machine.js';
@@ -41,7 +42,7 @@ import {
   stopSession,
   failStart,
 } from './ui/session-actions.js';
-import { toast, toastOk, toastWarn } from './ui/toast.js';
+import { toast, toastOk, toastWarn, toastConfirm } from './ui/toast.js';
 import { initMotion } from './ui/motion.js';
 import { installTestHooks } from './test-hooks.js';
 
@@ -125,6 +126,13 @@ class App {
     this.timeline = new Timeline('timeline', 'eventCount');
     this.report = new ReportView({
       onStart: () => this.start(false),
+      onDemo: () => {
+        this.settings.swSimulate.checked = true;
+        this._setSimulate(true, 'awake');
+        if (this.sm.is(SessionState.IDLE, SessionState.REPORT, SessionState.ERROR)) {
+          this.start(true);
+        }
+      },
       onToggleProMode: () => this.chrome && this.chrome.toggleProMode(),
     });
     this.analysis = new AnalysisPanel(() => this.recorder.samples);
@@ -140,7 +148,7 @@ class App {
     $('#btnStart').addEventListener('click', () => this.start(false));
     $('#btnProMode').addEventListener('click', () => this.chrome.toggleProMode());
     $('#btnPause').addEventListener('click', () => this.togglePause());
-    $('#btnStop').addEventListener('click', () => this.stop());
+    $('#btnStop').addEventListener('click', () => this._confirmStop());
     $('#btnRecalib').addEventListener('click', () => this.recalibrate());
     $('#btnTheme').addEventListener('click', () => this.chrome.toggleTheme());
 
@@ -432,6 +440,25 @@ class App {
   _setPauseBtn(running) {
     setAttr($('#pauseIcon'), 'href', running ? '#i-pause' : '#i-play');
     setText($('#pauseLabel'), running ? '暂停' : '继续');
+  }
+
+  async _confirmStop() {
+    if (this.sm.is(SessionState.RUNNING, SessionState.PAUSED)) {
+      const elapsedMs = this.lastInd
+        ? this.lastInd.sessionMs
+        : this.recorder.startedPerf
+          ? performance.now() - this.recorder.startedPerf
+          : 0;
+      if (elapsedMs >= 30000) {
+        const ok = await toastConfirm(
+          '结束本次检测？',
+          `已持续检测 ${fmtDuration(elapsedMs)}，结束后将停止采集并生成完整检测报告。`,
+          { confirmText: '结束并生成报告', cancelText: '继续检测' }
+        );
+        if (!ok || !this.sm.is(SessionState.RUNNING, SessionState.PAUSED)) return;
+      }
+    }
+    this.stop();
   }
 
   stop() {

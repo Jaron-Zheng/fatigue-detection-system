@@ -112,8 +112,8 @@ async function doExportHtml(recorder) {
 :root{${varsCss}}
 ${cssText}
 body{background:var(--bg,#ffffff)!important;}
-#viewReport{display:block!important;max-width:1200px;margin:0 auto;padding:28px 24px 48px;}
-.card{border:1px solid var(--border-card,#d5dbe3)!important;border-radius:var(--r-lg,18px);box-shadow:none!important;}
+#viewReport{display:block!important;max-width:1240px;margin:0 auto;padding:28px 24px 48px;}
+.card{border:1px solid var(--border-hairline,#ccd3de)!important;border-radius:var(--r-lg,20px);box-shadow:none!important;}
 .global-nav,.subnav,.controls,.alarm-veil,.toast-host,.no-print{display:none!important;}
 .view{display:block!important;}
 [data-reveal]{opacity:1!important;transform:none!important;filter:none!important;}
@@ -155,7 +155,9 @@ const lightVarNames = [
   '--accent-soft',
   '--separator',
   '--border-card',
+  '--border-hairline',
   '--separator-soft',
+  '--sh-card',
   '--fill-quaternary',
   '--fill-tertiary',
   '--ok',

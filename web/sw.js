@@ -4,7 +4,7 @@
 // 下面两行标记给 gen-sw-precache.mjs 定位用，别删
 
 /* PRECACHE:BEGIN — 由 tools/gen-sw-precache.mjs 生成，勿手改 */
-const CACHE_FINGERPRINT = '19324bd783d7';
+const CACHE_FINGERPRINT = 'f3722ed01359';
 const PRECACHE_URLS = [
   './',
   './css/base.css',

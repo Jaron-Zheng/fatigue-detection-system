@@ -32,8 +32,8 @@ export class ViewRouter {
     // 工作台激活时按空格切暂停/继续，在输入框或下拉框里打字时放行
     document.addEventListener('keydown', (e) => {
       if (e.code !== 'Space') return;
-      const tagName = e.target.tagName;
-      if (tagName === 'INPUT' || tagName === 'SELECT') return;
+      if (/^(INPUT|SELECT|TEXTAREA|BUTTON|A|SUMMARY)$/.test(e.target.tagName)) return;
+      if (document.body.classList.contains('sheet-open')) return;
       const onWork = document.querySelector('#viewWork.active') !== null;
       if (!onWork) return;
       if (app.state === SessionState.RUNNING || app.state === SessionState.PAUSED) {

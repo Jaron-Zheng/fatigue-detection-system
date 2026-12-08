@@ -28,28 +28,25 @@
 
   .has-motion [data-reveal='blur'] {
     opacity: 0;
-    transform: translateY(18px);
-    filter: blur(8px);
-    will-change: opacity, transform, filter;
+    transform: translateY(10px);
+    will-change: opacity, transform;
     transition:
-      opacity 0.7s var(--ease-reveal),
-      transform 0.7s var(--ease-reveal),
-      filter 0.7s var(--ease-reveal);
+      opacity 0.48s var(--ease-reveal),
+      transform 0.48s var(--ease-reveal);
   }
   .has-motion [data-reveal='blur'].is-inview {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0);
   }
 
   .has-motion [data-staggered] {
     opacity: 0;
-    transform: translateY(16px);
+    transform: translateY(10px);
     will-change: opacity, transform;
     transition:
-      opacity 0.5s var(--ease-reveal),
-      transform 0.48s var(--ease-reveal);
-    transition-delay: calc(var(--i, 0) * 0.06s);
+      opacity 0.42s var(--ease-reveal),
+      transform 0.42s var(--ease-reveal);
+    transition-delay: calc(var(--i, 0) * 0.04s);
   }
   .has-motion [data-staggered].is-inview {
     opacity: 1;
@@ -281,12 +278,6 @@
   }
   .gauge-num {
     transition: color var(--dur-base) var(--ease);
-  }
-
-  .dist-seg {
-    transition:
-      flex-basis var(--dur-slow) var(--ease-reveal),
-      background-color var(--dur-base) var(--ease);
   }
 
   .progress-bar {

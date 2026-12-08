@@ -357,30 +357,125 @@ export class LineChart {
   }
 }
 
-/** 渲染清醒/轻度/中度/重度四段横向占比条 */
-export function renderDistribution(container, ratios, labels, colors) {
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function fmtRingDuration(ms) {
+  const sec = Math.max(0, Math.round((ms || 0) / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+/** 渲染清醒/轻度/中度/重度四段扁平圆环饼图 */
+export function renderDistribution(container, ratios, labels, colors, opts = {}) {
   container.innerHTML = '';
   const keys = ['awake', 'mild', 'moderate', 'severe'];
-  for (const key of keys) {
-    const pct = (ratios[key] || 0) * 100;
-    if (pct <= 0.05) continue;
+  const durations = opts.durations || {};
+  const legendRoot = opts.legendRoot || null;
+  const shortLabels = { awake: '清醒', mild: '轻度', moderate: '中度', severe: '重度' };
 
-    const seg = document.createElement('div');
-    seg.className = 'dist-seg';
-    seg.style.flexBasis = pct + '%';
-    seg.style.background = colors[key];
-    seg.textContent = pct >= 8 ? `${pct.toFixed(1)}%` : '';
-    seg.title = `${labels[key]} ${pct.toFixed(1)}%`;
-    container.appendChild(seg);
+  const entries = keys.map((key) => ({
+    key,
+    ratio: Math.max(0, Number(ratios?.[key]) || 0),
+    durMs: Math.max(0, Number(durations[key]) || 0),
+    label: shortLabels[key] || labels?.[key] || key,
+    fullLabel: labels?.[key] || shortLabels[key] || key,
+    color: colors?.[key] || 'var(--fill-tertiary)',
+  }));
+
+  const active = entries.filter((e) => e.ratio > 0.0005);
+  const totalRatio = active.reduce((sum, e) => sum + e.ratio, 0);
+  const totalMs = entries.reduce((sum, e) => sum + e.durMs, 0);
+  const hasData = !opts.insufficient && totalRatio > 0;
+
+  const size = 220;
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = 80;
+  const circum = 2 * Math.PI * r;
+
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  svg.setAttribute('class', 'dist-donut-svg');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const track = document.createElementNS(SVG_NS, 'circle');
+  track.setAttribute('cx', String(cx));
+  track.setAttribute('cy', String(cy));
+  track.setAttribute('r', String(r));
+  track.setAttribute('class', 'dist-donut-track');
+  svg.appendChild(track);
+
+  if (hasData) {
+    const ringGroup = document.createElementNS(SVG_NS, 'g');
+    ringGroup.setAttribute('transform', `rotate(-90 ${cx} ${cy})`);
+
+    let offset = 0;
+    for (const item of active) {
+      const share = item.ratio / totalRatio;
+      const rawLen = share * circum;
+      const gap = active.length > 1 ? Math.min(2.4, rawLen * 0.3) : 0;
+      const dash = Math.max(1, rawLen - gap);
+
+      const arc = document.createElementNS(SVG_NS, 'circle');
+      arc.setAttribute('cx', String(cx));
+      arc.setAttribute('cy', String(cy));
+      arc.setAttribute('r', String(r));
+      arc.setAttribute('class', 'dist-arc');
+      arc.style.stroke = item.color;
+      arc.setAttribute('stroke-dasharray', `${dash.toFixed(2)} ${(circum - dash).toFixed(2)}`);
+      arc.setAttribute('stroke-dashoffset', `${(-(offset + gap / 2)).toFixed(2)}`);
+
+      const tip = document.createElementNS(SVG_NS, 'title');
+      tip.textContent = `${item.fullLabel} ${(item.ratio * 100).toFixed(1)}% · ${fmtRingDuration(item.durMs)}`;
+      arc.appendChild(tip);
+
+      ringGroup.appendChild(arc);
+      offset += rawLen;
+    }
+    svg.appendChild(ringGroup);
   }
 
-  if (!container.children.length) {
-    const bar = document.createElement('div');
-    bar.className = 'dist-seg';
-    bar.style.flexBasis = '100%';
-    bar.style.background = 'var(--fill-tertiary)';
-    container.appendChild(bar);
+  const center = document.createElement('div');
+  center.className = 'dist-donut-center';
+  const lblEl = document.createElement('span');
+  lblEl.className = 'dist-center-label';
+  const valEl = document.createElement('strong');
+  valEl.className = 'dist-center-val tnum';
+  const subEl = document.createElement('span');
+  subEl.className = 'dist-center-sub tnum';
+
+  if (!hasData) {
+    lblEl.textContent = '暂无数据';
+    valEl.textContent = '--';
+    subEl.textContent = '有效时长不足';
+  } else {
+    const fatigueRatio = entries.filter((e) => e.key !== 'awake').reduce((s, e) => s + e.ratio, 0) / totalRatio;
+    if (fatigueRatio <= 0.0005) {
+      lblEl.textContent = '全程清醒';
+      valEl.textContent = '100%';
+    } else {
+      lblEl.textContent = '疲劳占比';
+      valEl.textContent = `${(fatigueRatio * 100).toFixed(1)}%`;
+    }
+    subEl.textContent = totalMs > 0 ? `有效 ${fmtRingDuration(totalMs)}` : '';
   }
+  center.append(lblEl, valEl, subEl);
+  container.append(svg, center);
+
+  if (legendRoot) {
+    for (const node of legendRoot.querySelectorAll('.dist-legend-item[data-level]')) {
+      const info = entries.find((e) => e.key === node.dataset.level);
+      node.classList.toggle('is-zero', !hasData || !info || info.ratio <= 0.0005);
+    }
+  }
+
+  const ariaSummary = hasData
+    ? entries.map((e) => `${e.label} ${(e.ratio * 100).toFixed(1)}%`).join('，')
+    : '暂无有效数据';
+  container.setAttribute('aria-label', `各状态时长占比圆环图：${ariaSummary}`);
 }
 
 // 选最接近 4 等分跨度的“整洁”秒数刻度步长

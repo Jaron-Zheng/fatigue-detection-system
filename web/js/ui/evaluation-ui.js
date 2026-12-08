@@ -163,6 +163,32 @@ export class EvaluationPanel {
         if (vid) vid.currentTime = Math.max(0, Math.min(1, frac)) * this.videoMeta.duration;
       });
     }
+
+    // 视频评测工作区快捷键：[ 设起点，] 设终点，空格切播放/暂停
+    document.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.body.classList.contains('sheet-open')) return;
+      if (!document.querySelector('#viewReport.active')) return;
+      const ws = $('#evalWorkspace');
+      if (!ws || ws.hidden) return;
+      const tag = e.target && e.target.tagName;
+      if (/^(INPUT|SELECT|TEXTAREA|BUTTON|A|SUMMARY)$/.test(tag || '')) return;
+      if (e.target && e.target.closest && e.target.closest('.history-row')) return;
+
+      if (e.key === '[') {
+        e.preventDefault();
+        $('#btnMarkStart')?.click();
+      } else if (e.key === ']') {
+        e.preventDefault();
+        $('#btnMarkEnd')?.click();
+      } else if (e.code === 'Space' && tag !== 'VIDEO') {
+        const vid = $('#evalVideo');
+        if (!vid) return;
+        e.preventDefault();
+        if (vid.paused) vid.play().catch(() => {});
+        else vid.pause();
+      }
+    });
   }
 
   async _handleVideo(file) {
@@ -484,15 +510,15 @@ export class EvaluationPanel {
     wrap.appendChild(el('h4', { text: '完整指标', style: { margin: '22px 0 10px', fontSize: '15px' } }));
     const rows = [
       ['准确率 Accuracy', pct(byTime.accuracy), '整体判对比例。类别不平衡时会虚高，不能单看'],
-      ['灵敏度 Sensitivity / Recall', pct(byTime.sensitivity), '真实疲劳中被检出的比例，本场景首要指标'],
+      ['灵敏度 / 召回率 Sensitivity', pct(byTime.sensitivity), '真实疲劳中被检出的比例，本场景首要指标'],
       ['特异度 Specificity', pct(byTime.specificity), '正常状态中未被误报的比例'],
-      ['查准率 Precision', pct(byTime.precision), '系统报疲劳时确实疲劳的比例'],
-      ['平衡准确率 Balanced Acc.', pct(byTime.balancedAcc), '灵敏度与特异度的算术平均，抗不平衡'],
+      ['查准率 / 精确率 Precision', pct(byTime.precision), '系统报疲劳时确实疲劳的比例'],
+      ['平衡准确率 Balanced Accuracy', pct(byTime.balancedAcc), '灵敏度与特异度的算术平均，抗不平衡'],
       ['F1 分数', num(byTime.f1), '查准率与查全率的调和平均'],
-      ["Youden's J", num(byTime.youdenJ), '灵敏度+特异度−1，0 等于随机猜测'],
-      ['MCC', num(byTime.mcc), 'Matthews 相关系数（−1~1），适合类别不平衡场景'],
-      ['漏报率 FNR', pct(byTime.fnr), '真实疲劳被判为正常的比例'],
-      ['误报率 FPR', pct(byTime.fpr), '正常被判为疲劳的比例'],
+      ["Youden's J 指数", num(byTime.youdenJ), '灵敏度+特异度−1，0 等于随机猜测'],
+      ['Matthews 相关系数 MCC', num(byTime.mcc), '相关系数（−1~1），适合类别不平衡场景'],
+      ['漏报率 / 假负率 FNR', pct(byTime.fnr), '真实疲劳被判为正常的比例'],
+      ['误报率 / 假正率 FPR', pct(byTime.fpr), '正常被判为疲劳的比例'],
     ];
     const metricsTable = el('table.tbl');
     metricsTable.appendChild(
@@ -569,16 +595,18 @@ export class EvaluationPanel {
     }
 
     wrap.appendChild(el('h4', { text: '结论', style: { margin: '22px 0 10px', fontSize: '15px' } }));
+    const advList = el('div.advice-list');
     for (const line of summarize(res.metrics, res.latency)) {
-      wrap.appendChild(el('div.advice-item', { text: line }));
+      advList.appendChild(el('div.advice-item', { text: line }));
     }
+    wrap.appendChild(advList);
 
     this._makeExportBar(wrap, res);
   }
 
   _makeExportBar(wrap, res) {
     wrap.appendChild(
-      el('div.controls.no-print', { style: { marginTop: '20px' } }, [
+      el('div.lab-export-bar.no-print', {}, [
         el('div.controls-group', {}, [
           el('span.controls-label', { text: '导出' }),
           el('button.btn.btn-secondary.btn-sm', { onClick: () => this._saveJson(res) }, [
@@ -686,16 +714,16 @@ export class EvaluationPanel {
     const pushRow = (k, a, b) => rows.push([k, round6(a), round6(b)]);
 
     pushRow('准确率 Accuracy', byTime.accuracy, byCount.accuracy);
-    pushRow('灵敏度/召回率 Sensitivity', byTime.sensitivity, byCount.sensitivity);
+    pushRow('灵敏度 / 召回率 Sensitivity', byTime.sensitivity, byCount.sensitivity);
     pushRow('特异度 Specificity', byTime.specificity, byCount.specificity);
-    pushRow('精确率 Precision', byTime.precision, byCount.precision);
+    pushRow('查准率 / 精确率 Precision', byTime.precision, byCount.precision);
     pushRow('阴性预测值 NPV', byTime.npv, byCount.npv);
-    pushRow('F1 分数', byTime.f1, byCount.f1);
     pushRow('平衡准确率 Balanced Accuracy', byTime.balancedAcc, byCount.balancedAcc);
-    pushRow('Youden J 指数', byTime.youdenJ, byCount.youdenJ);
-    pushRow('马修斯相关系数 MCC', byTime.mcc, byCount.mcc);
-    pushRow('假正率 FPR', byTime.fpr, byCount.fpr);
-    pushRow('假负率 FNR', byTime.fnr, byCount.fnr);
+    pushRow('F1 分数', byTime.f1, byCount.f1);
+    pushRow("Youden's J 指数", byTime.youdenJ, byCount.youdenJ);
+    pushRow('Matthews 相关系数 MCC', byTime.mcc, byCount.mcc);
+    pushRow('漏报率 / 假负率 FNR', byTime.fnr, byCount.fnr);
+    pushRow('误报率 / 假正率 FPR', byTime.fpr, byCount.fpr);
 
     rows.push(['真正例 TP（时间列为毫秒）', Math.round(timeMatrix.tp), res.metrics.matrix.tp]);
     rows.push(['假正例 FP（时间列为毫秒）', Math.round(timeMatrix.fp), res.metrics.matrix.fp]);
