@@ -12,6 +12,7 @@
   line-height: 1.24;
   letter-spacing: var(--ls-body);
   white-space: nowrap;
+  cursor: pointer;
   -webkit-user-select: none;
   user-select: none;
   transition:
@@ -119,9 +120,6 @@
     background-color var(--dur-base) var(--ease),
     border-color var(--dur-base) var(--ease);
 }
-.card.interactive:not(.no-hover):active {
-  transform: scale(0.99);
-}
 .card-compact {
   padding: var(--sp-5);
 }
@@ -160,39 +158,42 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 10px;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-pill);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-size: var(--fs-micro);
+  padding: 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-caption);
   font-weight: var(--fw-medium);
   line-height: 1.2;
   letter-spacing: 0;
   white-space: nowrap;
 }
+.badge-ok,
+.badge-warn,
+.badge-caution,
+.badge-danger,
+.badge-info {
+  padding: 3px 8px;
+  font-size: var(--fs-micro);
+}
 .badge-ok {
-  border-color: transparent;
   background: var(--ok-soft);
   color: var(--ok);
 }
 .badge-warn {
-  border-color: transparent;
   background: var(--warn-soft);
   color: var(--warn);
 }
 .badge-caution {
-  border-color: transparent;
   background: var(--caution-soft);
   color: var(--caution);
 }
 .badge-danger {
-  border-color: transparent;
   background: var(--danger-soft);
   color: var(--danger);
 }
 .badge-info {
-  border-color: transparent;
   background: var(--info-soft);
   color: var(--info);
 }
@@ -607,6 +608,7 @@
   background: var(--surface-glass-strong);
   box-shadow: var(--sh-md);
   font-size: var(--fs-body);
+  cursor: pointer;
   pointer-events: auto;
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -690,6 +692,7 @@
 
 .toast-confirm {
   align-items: flex-start;
+  cursor: default;
 }
 .toast-confirm .toast-icon {
   margin-top: 2px;
@@ -1024,6 +1027,7 @@ select.select:focus {
   line-height: 1.24;
   letter-spacing: var(--ls-caption);
   white-space: nowrap;
+  cursor: pointer;
   -webkit-user-select: none;
   user-select: none;
   transition:
@@ -1176,8 +1180,7 @@ body.pro-mode .pro-only.card-head {
 body.pro-mode .pro-only.btn,
 body.pro-mode .pro-only.pill,
 body.pro-mode .pro-only.stage-pill,
-body.pro-mode .pro-only.badge,
-body.pro-mode .pro-only.rp-anchor {
+body.pro-mode .pro-only.badge {
   display: inline-flex !important;
 }
 body.pro-mode .pro-only.metric-grid,
