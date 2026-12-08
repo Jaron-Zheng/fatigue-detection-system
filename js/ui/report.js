@@ -26,7 +26,8 @@ export class ReportView {
     const btnDemo = document.getElementById('rpEmptyDemo');
     if (btnDemo) {
       btnDemo.addEventListener('click', () => {
-        location.href = '?demo=1';
+        if (typeof this.hooks.onDemo === 'function') this.hooks.onDemo();
+        else location.href = '?demo=1';
       });
     }
 
@@ -67,8 +68,11 @@ export class ReportView {
         const link = e.target.closest('a[data-anchor]');
         if (!link) return;
         const sec = document.getElementById(link.dataset.anchor);
-        if (!sec) return;
+        if (!sec || sec.hidden) return;
         e.preventDefault();
+        for (const a of navBar.querySelectorAll('a[data-anchor]')) {
+          a.classList.toggle('is-active', a === link);
+        }
         sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     }
@@ -80,6 +84,12 @@ export class ReportView {
       });
       document.addEventListener('click', (e) => {
         if (expMenu.open && !expMenu.contains(e.target)) expMenu.open = false;
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && expMenu.open) {
+          expMenu.open = false;
+          expMenu.querySelector('summary')?.focus();
+        }
       });
     }
 
@@ -258,18 +268,47 @@ export class ReportView {
 
     for (let i = 0; i < records.length; i++) {
       const item = records[i];
+      const prev = records[i + 1] || null;
       const at = new Date(item.endedAt);
       const tStr = Number.isNaN(at.getTime()) ? '--' : fmtTime(at);
       const verdict = item.insufficient ? '数据不足' : item.worstLevelLabel || levelNames[item.worstLevel] || '清醒';
-      tbody.appendChild(
-        el('tr', {}, [
-          el('td', { text: tStr + (item.simulated ? '（演示）' : '') }),
+
+      const detailRow = el('tr.history-detail-row', { hidden: true }, [
+        el('td', { colspan: '5' }, [buildHistoryDetail(item, prev)]),
+      ]);
+      const row = el(
+        'tr.history-row',
+        { tabindex: '0', 'aria-expanded': 'false', title: '点击展开详细统计与上次对比' },
+        [
+          el('td', {}, [
+            el('span.history-time-cell', {}, [
+              el('span.history-chevron', { 'aria-hidden': 'true' }),
+              document.createTextNode(tStr + (item.simulated ? '（演示）' : '')),
+            ]),
+          ]),
           el('td', { text: fmtDuration(item.durationMs || 0) }),
           el('td', { text: verdict }),
           el('td', { text: String(item.peakScore ?? 0), style: { textAlign: 'right' } }),
           el('td', { text: `${Math.round((item.coverage || 0) * 100)}%`, style: { textAlign: 'right' } }),
-        ])
+        ]
       );
+
+      const toggleRow = () => {
+        const opening = detailRow.hidden;
+        detailRow.hidden = !opening;
+        row.classList.toggle('is-open', opening);
+        row.setAttribute('aria-expanded', String(opening));
+      };
+      row.addEventListener('click', toggleRow);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          toggleRow();
+        }
+      });
+
+      tbody.appendChild(row);
+      tbody.appendChild(detailRow);
     }
   }
 
@@ -374,7 +413,11 @@ export class ReportView {
       moderate: cssVar('--lv-moderate', '#f2680c'),
       severe: cssVar('--lv-severe', '#e02b2b'),
     };
-    renderDistribution(host, sum.levelRatios, levelNames, colors);
+    renderDistribution(host, sum.levelRatios, levelNames, colors, {
+      durations: sum.levelDurations,
+      legendRoot: document.getElementById('rpDistLegend'),
+      insufficient: sum.insufficient,
+    });
   }
 
   _showEmpty() {
@@ -392,10 +435,17 @@ export class ReportView {
     });
   }
 
-  // 只动 rp-data 的卡，底下实验区块保持不动
+  // 只动 rp-data 的卡和对应目录项，底下实验区块保持不动
   _setCardsHidden(hidden) {
     const cards = document.querySelectorAll('#viewReport .report-grid > .rp-data');
     for (const card of cards) card.hidden = hidden;
+
+    const navBar = document.getElementById('rpAnchors');
+    if (navBar) {
+      navBar.classList.toggle('is-empty', hidden);
+      for (const link of navBar.querySelectorAll('.rp-data')) link.hidden = hidden;
+      for (const link of navBar.querySelectorAll('a[data-anchor]')) link.classList.remove('is-active');
+    }
   }
 
   _buildParams(tbl, sum) {
@@ -475,6 +525,82 @@ function pickBadgeCls(insufficient, lv) {
   if (insufficient) return 'badge-warn';
   const clsMap = { severe: 'badge-danger', moderate: 'badge-caution', mild: 'badge-warn' };
   return clsMap[lv] || 'badge-ok';
+}
+
+function buildHistoryDetail(item, prev) {
+  const lack = !!item.insufficient;
+  const covPct = `${Math.round((item.coverage || 0) * 100)}%`;
+  const kvList = [
+    ['平均疲劳指数', lack ? '--' : String(item.avgScore ?? 0)],
+    ['峰值疲劳指数', lack ? '--' : String(item.peakScore ?? 0)],
+    ['结束状态', lack ? '数据不足' : item.finalLevelLabel || '清醒'],
+    ['有效检测', `${fmtDuration(item.measuredMs || 0)}（${covPct}）`],
+  ];
+  const grid = el(
+    'div.history-detail-grid',
+    {},
+    kvList.map(([k, v]) =>
+      el('div.history-detail-kv', {}, [
+        el('span.history-detail-k', { text: k }),
+        el('span.history-detail-v', { text: v }),
+      ])
+    )
+  );
+
+  const lds = item.levelDurations || {};
+  const totalLvMs = (lds.awake || 0) + (lds.mild || 0) + (lds.moderate || 0) + (lds.severe || 0);
+  const lvDefs = [
+    ['awake', '清醒', 'var(--lv-awake)'],
+    ['mild', '轻度', 'var(--lv-mild)'],
+    ['moderate', '中度', 'var(--lv-moderate)'],
+    ['severe', '重度', 'var(--lv-severe)'],
+  ];
+  const levelsEl = el(
+    'div.history-detail-levels',
+    {},
+    lvDefs.map(([key, label, color]) => {
+      const ms = lds[key] || 0;
+      const ratio = totalLvMs > 0 ? ` ${((ms / totalLvMs) * 100).toFixed(0)}%` : '';
+      return el('span.history-detail-lv', {}, [
+        el('i', { style: { background: color } }),
+        document.createTextNode(`${label} ${fmtDuration(ms)}${ratio}`),
+      ]);
+    })
+  );
+
+  const c = item.counts || {};
+  const countsEl = el('div.history-detail-counts', {
+    text:
+      `行为统计：眨眼 ${c.blink || 0} 次 · 长时间闭眼 ${c.microsleep || 0} 次 · ` +
+      `打哈欠 ${c.yawn || 0} 次 · 点头 ${c.nod || 0} 次 · 注意力分散 ${c.distraction || 0} 次 · ` +
+      `疲劳提醒 ${c.alarm || 0} 次`,
+  });
+
+  const children = [grid, levelsEl, countsEl];
+
+  if (prev && !lack && !prev.insufficient) {
+    const prevAt = new Date(prev.endedAt);
+    const prevStr = Number.isNaN(prevAt.getTime()) ? '上次' : fmtTime(prevAt);
+    const avgDiff = Number(((item.avgScore || 0) - (prev.avgScore || 0)).toFixed(1));
+    const peakDiff = Number(((item.peakScore || 0) - (prev.peakScore || 0)).toFixed(1));
+    children.push(
+      el('div.history-detail-compare', {}, [
+        document.createTextNode(`较上次（${prevStr}）：均值 `),
+        makeDeltaSpan(avgDiff),
+        document.createTextNode(' 分 · 峰值 '),
+        makeDeltaSpan(peakDiff),
+        document.createTextNode(' 分'),
+      ])
+    );
+  }
+
+  return el('div.history-detail', {}, children);
+}
+
+function makeDeltaSpan(diff) {
+  const txt = diff > 0 ? `+${diff.toFixed(1)}` : diff < 0 ? diff.toFixed(1) : '0.0';
+  const cls = diff < 0 ? 'history-delta is-better' : diff > 0 ? 'history-delta is-worse' : 'history-delta';
+  return el('span', { class: cls, text: txt });
 }
 
 function parseUa(ua) {

@@ -2,7 +2,7 @@
 import { CONFIG, saveUserConfig, resetConfig } from '../config.js';
 import { el, clear, $ } from '../util/dom.js';
 import { INDICATOR_META } from '../core/fusion.js';
-import { toastOk } from './toast.js';
+import { toast, toastOk } from './toast.js';
 
 const thresholdDefs = [
   ['event.microsleepMs', '微睡眠判定时长', 300, 1200, 50, ' 毫秒'],
@@ -31,6 +31,8 @@ export class SettingsPanel {
     this.backdrop = $('#sheetBackdrop');
     this.open = false;
     this._lastFocus = null;
+    this._dirty = false;
+    this._dirtyHintShown = false;
     this._build();
     this._bindEvents();
     this._bindSwipe();
@@ -61,6 +63,7 @@ export class SettingsPanel {
         numEl.textContent = num.toFixed(2);
         syncTrack(range);
         this._updateSum();
+        this._setDirty(true);
       });
 
       wrap.appendChild(
@@ -91,6 +94,14 @@ export class SettingsPanel {
     for (const btn of segList) {
       btn.setAttribute('aria-selected', String(btn.dataset.v === CONFIG.capture.delegate));
     }
+    this._setDirty(false);
+  }
+
+  _setDirty(flag) {
+    this._dirty = !!flag;
+    if (flag) this._dirtyHintShown = false;
+    const badge = $('#sheetDirtyBadge');
+    if (badge) badge.hidden = !this._dirty;
   }
 
   setCameras(devices, currentId) {
@@ -117,6 +128,7 @@ export class SettingsPanel {
     this.open = true;
     this.sheet.classList.add('open', 'was-open');
     this.backdrop.classList.add('open', 'was-open');
+    document.body.classList.add('sheet-open');
     this.sheet.setAttribute('aria-hidden', 'false');
 
     const focusEl = this.sheet.querySelector('button, input, select');
@@ -124,11 +136,17 @@ export class SettingsPanel {
   }
 
   hide() {
+    const wasOpen = this.open;
     this.open = false;
     this.sheet.classList.remove('open');
     this.backdrop.classList.remove('open');
+    document.body.classList.remove('sheet-open');
     this.sheet.setAttribute('aria-hidden', 'true');
     if (this._lastFocus && this._lastFocus.focus) this._lastFocus.focus();
+    if (wasOpen && this._dirty && !this._dirtyHintShown) {
+      this._dirtyHintShown = true;
+      toast('参数修改尚未保存', '当前修改仅本次会话有效，点“保存参数”可永久保存', 'info', 3400);
+    }
   }
 
   _makeSliders(wrap, items, cb) {
@@ -155,6 +173,7 @@ export class SettingsPanel {
         setByPath(CONFIG, path, num);
         numEl.textContent = `${num.toFixed(digits)}${unit}`;
         syncTrack(range);
+        this._setDirty(true);
         if (cb) cb();
       });
 
@@ -213,12 +232,14 @@ export class SettingsPanel {
     alarmEl.checked = CONFIG.alarm.enabled;
     alarmEl.addEventListener('change', () => {
       CONFIG.alarm.enabled = alarmEl.checked;
+      this._setDirty(true);
     });
 
     const speechEl = $('#swSpeech');
     speechEl.checked = CONFIG.alarm.speechEnabled;
     speechEl.addEventListener('change', () => {
       CONFIG.alarm.speechEnabled = speechEl.checked;
+      this._setDirty(true);
     });
 
     this.btnTestAlarm = $('#btnTestAlarm');
@@ -232,6 +253,7 @@ export class SettingsPanel {
       CONFIG.render.showMesh = checked;
       CONFIG.render.showContours = checked;
       CONFIG.render.showIris = checked;
+      this._setDirty(true);
       if (cb.onRenderChange) cb.onRenderChange();
     });
 
@@ -239,6 +261,7 @@ export class SettingsPanel {
     mirrorEl.checked = CONFIG.render.mirror;
     mirrorEl.addEventListener('change', () => {
       CONFIG.render.mirror = mirrorEl.checked;
+      this._setDirty(true);
       if (cb.onRenderChange) cb.onRenderChange();
     });
 
@@ -267,6 +290,7 @@ export class SettingsPanel {
 
     $('#btnSaveCfg').addEventListener('click', () => {
       saveUserConfig();
+      this._setDirty(false);
       toastOk('参数已保存', '下次打开系统会自动沿用当前设置');
       this.hide();
     });

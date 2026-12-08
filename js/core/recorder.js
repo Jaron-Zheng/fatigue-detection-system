@@ -249,7 +249,6 @@ export class SessionRecorder {
       };
       lines.push(SAMPLE_COLUMNS.map((col) => csvCell(cells[col.key])).join(','));
     }
-    // 补 UTF-8 BOM，防止 Excel 直接打开中文乱码
     return '\ufeff' + lines.join('\r\n');
   }
 

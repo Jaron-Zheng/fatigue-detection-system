@@ -138,6 +138,7 @@ export function setSimulate(app, on, startStage = null) {
   app.sim.reset();
 
   if (!on) {
+    clearDemoQuery();
     toast('演示模式已关闭', '请重新开始检测以启用真实摄像头', 'info', 3000);
     if (!app.sm.send(SessionEvent.SIM_EXIT)) return;
     app.startAbort = true;
@@ -249,7 +250,7 @@ export function stopSession(app) {
   // 得先切到报告页再 render，隐藏状态下 canvas 尺寸是 0
   app.router.switchView('viewReport');
   app.report.render(summary, app.recorder.samples);
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo({ top: 0, behavior: 'auto' });
   toastOk('检测结束', `已生成报告 · 时长 ${summary.durationText}`);
 }
 
@@ -268,4 +269,16 @@ function stageTip(stage) {
     return '，从中度疲劳阶段开始（约 30 秒后出现中度提醒，再约 40 秒升级为重度）';
   }
   return '';
+}
+
+function clearDemoQuery() {
+  if (typeof location === 'undefined' || typeof history === 'undefined') return;
+  try {
+    const url = new URL(location.href);
+    if (!url.searchParams.has('demo')) return;
+    url.searchParams.delete('demo');
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  } catch {
+    // 非标准协议下忽略地址栏清理
+  }
 }

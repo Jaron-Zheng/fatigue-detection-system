@@ -921,7 +921,7 @@
         <div class="ts-section ts-section-tight ts-final">
           <div class="ts-section-inner ts-center" data-reveal>
             <h2 class="ts-section-title">开始检测，很简单。</h2>
-            <p class="ts-section-sub">打开摄像头，5 秒校准，就能开始。</p>
+            <p class="ts-section-sub">打开摄像头，5 秒校准，即可开始。</p>
             <div class="ts-final-cta">
               <a
                 href="#"
@@ -1305,6 +1305,17 @@
             </div>
           </div>
 
+          <nav id="rpAnchors" class="report-anchors no-print" aria-label="报告目录">
+            <a href="#cardSummary" data-anchor="cardSummary" class="rp-anchor rp-data">检测概要</a>
+            <a href="#cardChart" data-anchor="cardChart" class="rp-anchor rp-data">全程曲线</a>
+            <a href="#cardAdvice" data-anchor="cardAdvice" class="rp-anchor rp-data">分析与建议</a>
+            <a href="#cardHistory" data-anchor="cardHistory" class="rp-anchor">历史会话</a>
+            <a href="#cardSensitivity" data-anchor="cardSensitivity" class="rp-anchor pro-only">敏感性分析</a>
+            <a href="#cardReplay" data-anchor="cardReplay" class="rp-anchor pro-only">离线复现</a>
+            <a href="#cardEvaluation" data-anchor="cardEvaluation" class="rp-anchor pro-only">视频评测</a>
+            <a href="#cardParams" data-anchor="cardParams" class="rp-anchor pro-only rp-data">参数与环境</a>
+          </nav>
+
           <div id="rpEmpty" class="card rp-empty no-print report-empty" hidden>
             <h2 class="t-title report-empty-title">还没有检测记录</h2>
             <p class="t-secondary report-empty-sub">完成一次检测后，这里会生成完整的疲劳分析报告。</p>
@@ -1331,7 +1342,7 @@
           </div>
 
           <div class="report-grid">
-            <div class="card rp-data">
+            <div id="cardSummary" class="card rp-data">
               <div class="card-head">
                 <div class="card-title">检测概要</div>
                 <span id="rpLevelBadge" class="badge">--</span>
@@ -1361,12 +1372,24 @@
             <div class="card rp-data">
               <div class="card-head"><div class="card-title">各状态时长占比</div></div>
               <div class="dist-body">
-                <div id="rpDist" class="dist-bar"></div>
-                <div class="dist-legend">
-                  <span><i style="background: var(--lv-awake)"></i>清醒 <b id="rpdAwake">0%</b></span>
-                  <span><i style="background: var(--lv-mild)"></i>轻度 <b id="rpdMild">0%</b></span>
-                  <span><i style="background: var(--lv-moderate)"></i>中度 <b id="rpdModerate">0%</b></span>
-                  <span><i style="background: var(--lv-severe)"></i>重度 <b id="rpdSevere">0%</b></span>
+                <div id="rpDist" class="dist-donut" role="img" aria-label="各状态时长占比圆环图"></div>
+                <div id="rpDistLegend" class="dist-legend">
+                  <div class="dist-legend-item" data-level="awake">
+                    <span class="dist-legend-name"><i style="background: var(--lv-awake)"></i>清醒</span>
+                    <b id="rpdAwake" class="dist-legend-val tnum">0%</b>
+                  </div>
+                  <div class="dist-legend-item" data-level="mild">
+                    <span class="dist-legend-name"><i style="background: var(--lv-mild)"></i>轻度</span>
+                    <b id="rpdMild" class="dist-legend-val tnum">0%</b>
+                  </div>
+                  <div class="dist-legend-item" data-level="moderate">
+                    <span class="dist-legend-name"><i style="background: var(--lv-moderate)"></i>中度</span>
+                    <b id="rpdModerate" class="dist-legend-val tnum">0%</b>
+                  </div>
+                  <div class="dist-legend-item" data-level="severe">
+                    <span class="dist-legend-name"><i style="background: var(--lv-severe)"></i>重度</span>
+                    <b id="rpdSevere" class="dist-legend-val tnum">0%</b>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1388,7 +1411,7 @@
               <p id="rpAlarmNote" class="t-caption" style="margin-top: 10px" hidden></p>
             </div>
 
-            <div class="card rp-data span-full">
+            <div id="cardChart" class="card rp-data span-full">
               <div class="card-head">
                 <div class="card-title">全程疲劳指数曲线</div>
                 <div class="legend">
@@ -1402,7 +1425,7 @@
               </div>
             </div>
 
-            <div class="card rp-data span-full">
+            <div id="cardAdvice" class="card rp-data span-full">
               <div class="card-head"><div class="card-title">分析与建议</div></div>
               <div id="rpAdvice" class="advice-list"></div>
             </div>
@@ -1471,7 +1494,7 @@
                 </button>
               </div>
               <div style="overflow-x: auto"><table id="sensTable" class="tbl"></table></div>
-              <div id="sensConclusion" style="margin-top: 14px"></div>
+              <div id="sensConclusion" class="advice-list" style="margin-top: 14px"></div>
             </div>
 
             <div id="cardReplay" class="card pro-only span-full rp-lab">
@@ -1486,7 +1509,7 @@
                 导入本系统导出的会话
                 CSV，使用<b>完全相同的融合算法</b>离线重算并输出结论，便于复现历史记录或在无摄像头环境下验证判定过程。
               </p>
-              <div class="no-print" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+              <div class="lab-picker no-print">
                 <input id="fileReplay" type="file" accept=".csv,text/csv" style="display: none" />
                 <button id="btnPickReplay" type="button" class="btn btn-secondary btn-sm">
                   <svg width="16" height="16" aria-hidden="true"><use href="#i-upload"></use></svg>选择会话 CSV 文件
@@ -1510,20 +1533,18 @@
                 固定步长保证结果与主机性能无关、可复现。视频只在本机解码，不会上传。
               </p>
 
-              <div class="controls no-print" style="margin-bottom: 16px">
-                <div class="controls-group">
-                  <input id="fileVideo" type="file" accept="video/*" style="display: none" />
-                  <button id="btnPickVideo" type="button" class="btn btn-secondary btn-sm">
-                    <svg aria-hidden="true"><use href="#i-video"></use></svg>选择视频文件
-                  </button>
-                  <span id="videoInfo" class="t-caption">尚未选择。建议 MP4（H.264），时长 2–5 分钟</span>
-                </div>
+              <div class="lab-picker no-print">
+                <input id="fileVideo" type="file" accept="video/*" style="display: none" />
+                <button id="btnPickVideo" type="button" class="btn btn-secondary btn-sm">
+                  <svg width="16" height="16" aria-hidden="true"><use href="#i-video"></use></svg>选择视频文件
+                </button>
+                <span id="videoInfo" class="t-caption">尚未选择。建议 MP4（H.264），时长 2–5 分钟</span>
               </div>
 
-              <div id="evalWorkspace" hidden>
+              <div id="evalWorkspace" hidden style="margin-top: 16px">
                 <div class="eval-grid">
                   <div>
-                    <div class="stage" style="aspect-ratio: 16/9; background: #0a0a0b">
+                    <div class="stage" style="aspect-ratio: 16/9">
                       <video
                         id="evalVideo"
                         playsinline
@@ -1554,11 +1575,21 @@
                         "
                       ></div>
                       <div class="controls-group" style="margin-bottom: 10px">
-                        <button id="btnMarkStart" type="button" class="btn btn-secondary btn-sm">
+                        <button
+                          id="btnMarkStart"
+                          type="button"
+                          class="btn btn-secondary btn-sm"
+                          title="设为起点（快捷键 [ ）"
+                        >
                           <svg aria-hidden="true"><use href="#i-target"></use></svg>设为起点
                         </button>
                         <span id="markRange" class="t-caption mono">-- ~ --</span>
-                        <button id="btnMarkEnd" type="button" class="btn btn-secondary btn-sm">
+                        <button
+                          id="btnMarkEnd"
+                          type="button"
+                          class="btn btn-secondary btn-sm"
+                          title="设为终点（快捷键 ] ）"
+                        >
                           <svg aria-hidden="true"><use href="#i-stop"></use></svg>设为终点
                         </button>
                       </div>
@@ -1577,7 +1608,7 @@
                           <svg aria-hidden="true"><use href="#i-trash"></use></svg>清空标注
                         </button>
                       </div>
-                      <table id="annotTable" class="tbl" style="margin-top: 12px"></table>
+                      <div class="tbl-scroll" style="margin-top: 12px"><table id="annotTable" class="tbl"></table></div>
                     </div>
                   </div>
 
@@ -1642,9 +1673,9 @@
               </div>
             </div>
 
-            <div class="card pro-only span-full rp-data">
+            <div id="cardParams" class="card pro-only span-full rp-data">
               <div class="card-head"><div class="card-title">检测参数与环境</div></div>
-              <table id="rpParams" class="tbl"></table>
+              <div class="tbl-scroll"><table id="rpParams" class="tbl"></table></div>
             </div>
           </div>
         </div>
@@ -1661,7 +1692,10 @@
     <div id="sheetBackdrop" class="sheet-backdrop"></div>
     <div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
       <div class="sheet-head">
-        <h2 id="sheetTitle" class="t-headline">设置</h2>
+        <div class="sheet-title-wrap">
+          <h2 id="sheetTitle" class="t-headline">设置</h2>
+          <span id="sheetDirtyBadge" class="badge badge-warn" hidden>未保存</span>
+        </div>
         <button id="btnCloseSheet" type="button" class="btn-icon" aria-label="关闭设置">
           <svg aria-hidden="true"><use href="#i-close"></use></svg>
         </button>
