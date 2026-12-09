@@ -39,7 +39,7 @@ export const SENSITIVITY_PARAMS = {
     label: 'PERCLOS 隶属下限',
     unit: '',
     type: 'plateau',
-    desc: '低于该值的 PERCLOS 不产生疲劳贡献。越低越灵敏，过低会把正常眨眼本身的时间开销当作疲劳。',
+    desc: 'PERCLOS 低于该值不计分；设得过低容易把正常眨眼算进疲劳。',
     current: () => PERCLOS_MU_LO,
     candidates: [0.02, 0.04, 0.06, 0.08, 0.1, 0.13, 0.16, 0.2],
     apply: (v, patch) => (patch.perclosLower = v),

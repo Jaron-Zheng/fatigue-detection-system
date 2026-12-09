@@ -2138,10 +2138,14 @@ body.pro-mode .report-empty-hint .rp-empty-hint-basic {
   margin-top: 2px;
 }
 .foot a {
-  color: var(--text);
+  color: var(--link);
   text-decoration: underline;
-  text-decoration-color: var(--border-card);
+  text-decoration-color: currentColor;
   text-underline-offset: 4px;
+  cursor: pointer;
+}
+.foot a:hover {
+  color: var(--accent-hover);
 }
 
 @page {
